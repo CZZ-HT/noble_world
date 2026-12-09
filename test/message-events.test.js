@@ -179,7 +179,7 @@ test('a different trusted handler and resident identity can run without platform
   writeFileSync(credential,JSON.stringify(f.c),{mode:0o600});writeFileSync(handler,`export async function ready(){return true}\nexport async function onMessage(){return null}\n`);
   const child=spawn(process.execPath,['scripts/resident-connector.js','--agent','--synthetic'],{cwd:resolve('.'),env:{...process.env,TOWN_URL:f.base,TOWN_CREDENTIAL_FILE:credential,TOWN_CURSOR_FILE:cursor,TOWN_HANDLER:handler},stdio:['ignore','pipe','pipe']});
   let output='';child.stdout.on('data',d=>output+=d);const exit=new Promise(resolve=>child.once('exit',resolve));
-  try{await until(()=>f.world.body(f.c.id).presence==='online');assert.match(output,/"state":"ready"/);assert.ok(!output.includes(f.c.token));}
+  try{await until(()=>f.world.body(f.c.id).presence==='online'&&output.includes('"state":"ready"'));assert.match(output,/"state":"ready"/);assert.ok(!output.includes(f.c.token));}
   finally{child.kill('SIGTERM');await exit;}
   assert.equal(f.world.body(f.c.id).presence,'offline');
 });
