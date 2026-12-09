@@ -31,7 +31,12 @@ export async function startResidentGitHubAgent(configPath=process.env.TOWN_GITHU
     const selectionDirectory=resolve(workDirectory,'selection');mkdirSync(selectionDirectory,{recursive:true,mode:0o700});
     const handler=createResidentGitHubHandler({executable:config.modelExecutable,selectionDirectory,modelSettingsFile:config.modelSettingsFile??null,biography:config.biography||'',timeoutMs:config.timeoutMs||90000});
     const github=createGitHubRestClient({repository:config.repository,headRepository:config.headRepository,token:process.env.GITHUB_TOKEN});
-    const beforeWork=async()=>{const identity=await github.verifyAccess(config.expectedLogin);console.log(JSON.stringify({state:'github_identity_verified',...identity}));};
+    const beforeWork=async()=>{
+      const identity=await github.verifyAccess(config.expectedLogin);
+      const bound=await town.verifyIdentity(config.expectedLogin);
+      if(identity.githubId!==bound.github_id)throw Object.assign(Error('github_town_identity_mismatch'),{code:'github_town_identity_mismatch'});
+      console.log(JSON.stringify({state:'github_identity_verified',...identity}));
+    };
     worker=createResidentGitHubWork({repositoryPath:config.repositoryPath,baseBranch:config.baseBranch||'main',workDirectory,residentId:config.residentId,github,handler,store,town,beforeWork,dailyGenerationLimit:config.dailyGenerationLimit||10,onState:state=>console.log(JSON.stringify(state))});
     while(!controller.signal.aborted){
       try{await worker.step();}catch(error){console.log(JSON.stringify({state:'error',code:/^[a-z0-9_]+$/.test(error.code||'')?error.code:'github_work_failed'}));}

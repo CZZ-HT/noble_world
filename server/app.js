@@ -5,10 +5,12 @@ import { Civic } from './civic.js';
 import { messageEvents } from './message-events.js';
 import { MessageReplies } from './message-replies.js';
 import { GitHubConstruction } from './github-construction.js';
-export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoPath=process.cwd(), targetBranch='main', freeStayHours=null, staticDir=resolve('dist'), eventOptions={}, technicalReviews=[],syntheticRuntimeAllowed=false,githubConstruction=null }={}) {
+import { GitHubIdentity } from './github-identity.js';
+export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoPath=process.cwd(), targetBranch='main', freeStayHours=null, staticDir=resolve('dist'), eventOptions={}, technicalReviews=[],syntheticRuntimeAllowed=false,githubConstruction=null,githubIdentityOptions={} }={}) {
   const world = new World(dbPath, mayorToken, freeStayHours, lucyToken), app = express();
   try { world.civic = new Civic(world, {repoPath,branch:targetBranch,technicalReviews}); } catch(e) { world.close(); throw e; }
   try {world.construction=githubConstruction?new GitHubConstruction(world,githubConstruction):null;}catch(error){world.close();throw error;}
+  try {world.githubIdentity=new GitHubIdentity(world,githubIdentityOptions);}catch(error){world.close();throw error;}
   world.events=messageEvents(world,eventOptions);
   world.applicationStream=messageEvents(world,{...eventOptions,channel:'application'});
   world.replies=new MessageReplies(world);
@@ -21,6 +23,7 @@ export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoP
   });
   app.use(express.json({limit:'16kb'}));
   const wrap=fn=>(req,res,next)=>{try { res.json(fn(req)); } catch(e) { next(e); }};
+  const wrapAsync=fn=>(req,res,next)=>Promise.resolve().then(()=>fn(req)).then(data=>res.json(data),next);
   const auth=(req,res,next)=>{try { req.person=world.auth(req.get('authorization')?.replace(/^Bearer /,'')); next(); } catch(e){next(e);} };
   const buckets=new Map();
   app.post('/api/applications',(req,res,next)=>{ const now=Date.now(), key=req.ip; const b=buckets.get(key)||{at:now,n:0}; if(now-b.at>60000){b.at=now;b.n=0;} b.n++;buckets.set(key,b); if(b.n>20)return res.status(429).json({error:'申请过于频繁'});next(); },wrap(req=>world.apply(req.body)));
@@ -31,6 +34,9 @@ export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoP
   app.get('/api/construction/issues/:number',wrap(req=>{if(!world.construction)throw new Fault(404,'GitHub 建设来源未配置');return world.construction.issueDetail(Number(req.params.number));}));
   app.use('/api',auth);
   app.get('/api/me',wrap(req=>world.me(req.person)));
+  app.get('/api/github-identity',wrap(req=>world.githubIdentity.current(req.person)));
+  app.post('/api/github-identity/challenge',wrap(req=>world.githubIdentity.challenge(req.person)));
+  app.post('/api/github-identity/verify',wrapAsync(req=>world.githubIdentity.verify(req.person,req.body)));
   app.post('/api/profile',wrap(req=>world.profile(req.person,req.body)));
   app.get('/api/application/events',(req,res,next)=>{try{world.applicationStream.connect(req,res);}catch(e){next(e);}});
   app.get('/api/tasks',wrap(req=>{world.approved(req.person);return world.civic.catalog(req.person);}));
