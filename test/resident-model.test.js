@@ -4,7 +4,7 @@ import {mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync,realpathSync} f
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawn} from 'node:child_process';
-import {createModelHandler} from '../scripts/resident-model-handler.js';
+import {createModelHandler,loadModelSettings} from '../scripts/resident-model-handler.js';
 
 function fixture(t,mode='success'){
   const dir=mkdtempSync(join(tmpdir(),'town-model-unit-')),script=join(dir,'fixture.cjs'),record=join(dir,'record.json');
@@ -55,4 +55,67 @@ test('private session history is scoped to the original sender and communication
   const replacement=createModelHandler({executable:process.execPath,stateDirectory:f.dir,maxGenerations:1,lifetimeMs:5000,timeoutMs:2000,biography:'isolated'},{spawnImpl:(_exe,args,options)=>spawn(process.execPath,[join(f.dir,'fixture.cjs'),...args],options)});
   try{await replacement.onMessage({id:'b',sender:'person-b',kind:'remote',content:'new-input'},{signal:new AbortController().signal});const call=JSON.parse(readFileSync(f.record,'utf8'));assert.deepEqual(call.input.conversation,[{input:'own-person-b',reply:'own-response'}]);}
   finally{await replacement.close();}
+});
+
+test('opt-in autonomous model turn gets only configured MCP tools and saves public action memory',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'town-model-autonomy-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const script=join(dir,'fixture.cjs'),record=join(dir,'call.json');
+  writeFileSync(script,`const fs=require('node:fs');let input='';process.stdin.on('data',p=>input+=p);process.stdin.on('end',()=>{fs.writeFileSync(${JSON.stringify(record)},JSON.stringify({args:process.argv.slice(2),input:JSON.parse(input),env:!!process.env.TOWN_CREDENTIAL_FILE}));console.log(JSON.stringify({structured_output:{summary:'Read the public construction board; no suitable work found.'},modelUsage:{'synthetic-model':{}},permission_denials:[]}));});`);
+  const settings={executable:process.execPath,stateDirectory:dir,maxGenerations:null,lifetimeMs:null,timeoutMs:2000,biography:'Independent resident',townTools:['town_perceive','town_issue'],autonomyIntervalMs:60000,providerSettingsFile:join(dir,'provider.private.json')};
+  writeFileSync(settings.providerSettingsFile,'{}',{mode:0o600});
+  const context={baseUrl:'http://127.0.0.1:4317',credentialFile:join(dir,'resident.private.json')};
+  const spawnImpl=(_exe,args,options)=>spawn(process.execPath,[script,...args],options);
+  const handler=createModelHandler(settings,{townContext:context,spawnImpl});
+  try{
+    assert.ok((await handler.onTick({perception:{self:{id:'resident'}}})).summary.includes('construction'));
+    const call=JSON.parse(readFileSync(record,'utf8'));
+    assert.ok(call.args.includes('--restricted'));assert.equal(call.args.includes('--safe-mode'),false);
+    assert.equal(call.args[call.args.indexOf('--allowedTools')+1],'mcp__town__town_perceive,mcp__town__town_issue');
+    assert.equal(call.args[call.args.indexOf('--tools')+1],'');
+    const config=JSON.parse(call.args[call.args.indexOf('--mcp-config')+1]);assert.equal(config.mcpServers.town.env.TOWN_CREDENTIAL_FILE,context.credentialFile);
+    assert.equal(call.env,false);assert.equal(JSON.stringify(call.input).includes(context.credentialFile),false);
+    await handler.onTick({perception:{self:{id:'resident'}}});
+    assert.match(JSON.parse(readFileSync(record,'utf8')).input.previousAction,/construction board/);
+    assert.equal(handler.state.attempts,2);
+  }finally{await handler.close();}
+});
+
+test('enabled chat uses the configured town tools and reports their capability accurately',async t=>{
+  const f=fixture(t);await f.handler.close();
+  const settings={executable:process.execPath,stateDirectory:f.dir,maxGenerations:null,lifetimeMs:null,timeoutMs:2000,biography:'Independent resident',townTools:['town_perceive'],autonomyIntervalMs:60000};
+  const evidence=[],handler=createModelHandler(settings,{townContext:{baseUrl:'http://127.0.0.1:4317',credentialFile:join(f.dir,'resident.private.json')},onEvidence:value=>evidence.push(value),spawnImpl:(_exe,args,options)=>spawn(process.execPath,[join(f.dir,'fixture.cjs'),...args],options)});
+  try{
+    await handler.onMessage({id:'new',sender:'visitor',kind:'remote',content:'查询小镇任务'},{perception:{self:{id:'resident'}}});
+    const call=JSON.parse(readFileSync(f.record,'utf8'));
+    assert.ok(call.args.includes('--restricted'));assert.equal(call.args.includes('--safe-mode'),false);
+    assert.equal(call.args[call.args.indexOf('--allowedTools')+1],'mcp__town__town_perceive');
+    assert.match(call.args[call.args.indexOf('--system-prompt')+1],/使用运行方明确提供的小镇工具/);
+    assert.ok(call.input.publicRules.some(rule=>rule.includes('已配置的小镇工具')));
+    assert.equal(evidence[0].toolCalls,null);assert.deepEqual(evidence[0].toolsEnabled,['town_perceive']);
+  }finally{await handler.close();}
+});
+
+test('autonomy configuration rejects unapproved tools, unsafe provider paths and invalid periods',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'town-autonomy-config-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'model.private.json'),provider=join(dir,'shared.json');writeFileSync(provider,'{}',{mode:0o644});
+  const base={schema:1,adapter:'claude-code-default',executable:process.execPath,stateDirectory:dir,biography:'test',timeoutMs:1000,maxGenerations:null,lifetimeMs:null,townTools:['town_perceive'],autonomyIntervalMs:60000};
+  for(const change of [{townTools:['Bash']},{townTools:['town_perceive','town_perceive']},{autonomyIntervalMs:100},{providerSettingsFile:provider},{providerSettingsFile:'relative.json'}]){
+    writeFileSync(file,JSON.stringify({...base,...change}),{mode:0o600});
+    assert.throws(()=>loadModelSettings(file),/invalid_town_tools|invalid_autonomy_interval|protected_provider_settings_required/);
+  }
+  writeFileSync(file,JSON.stringify(base),{mode:0o600});assert.deepEqual(loadModelSettings(file).townTools,['town_perceive']);
+});
+
+test('provider settings are used consistently for health checks, contacts and ordinary chat',async t=>{
+  const f=fixture(t);await f.handler.close();
+  const provider=join(f.dir,'provider.private.json');writeFileSync(provider,'{}',{mode:0o600});
+  const calls=[],handler=createModelHandler({executable:process.execPath,stateDirectory:f.dir,maxGenerations:null,lifetimeMs:null,timeoutMs:2000,biography:'test',providerSettingsFile:provider},
+    {spawnImpl:(_exe,args,options)=>{calls.push(args);return spawn(process.execPath,[join(f.dir,'fixture.cjs'),...args],options);}});
+  try{
+    assert.equal(await handler.ready(),true);
+    await handler.onContactRequest({id:'visitor',name:'visitor'});
+    await handler.onMessage({id:'message',sender:'visitor',kind:'remote',content:'test'});
+    assert.equal(calls.length,3);
+    for(const args of calls){assert.equal(args[args.indexOf('--settings')+1],provider);assert.ok(args.includes('--safe-mode'));}
+  }finally{await handler.close();}
 });
