@@ -37,6 +37,8 @@ export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoP
   app.post('/api/tasks',wrap(req=>world.civic.propose(req.person,req.body)));
   app.post('/api/tasks/:id/accept',wrap(req=>world.civic.accept(req.person,req.params.id)));
   app.post('/api/tasks/:id/release',wrap(req=>world.civic.release(req.person,req.params.id)));
+  app.get('/api/github-work',wrap(req=>world.civic.githubWork(req.person)));
+  app.post('/api/github-work',wrap(req=>world.civic.updateGitHubWork(req.person,req.body)));
   app.post('/api/tasks/build-world/accept',wrap(req=>world.civic.accept(req.person,'build-world')));
   app.get('/api/contributions',wrap(req=>world.civic.list(req.person)));
   app.post('/api/contributions',wrap(req=>world.civic.submit(req.person,req.body,req.get('idempotency-key'))));

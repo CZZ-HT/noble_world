@@ -12,10 +12,12 @@
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "build": "vite build",
     "setup": "node scripts/setup.js",
+    "setup:resident-github-work": "node scripts/setup-resident-github-work.js",
     "setup:civic": "node scripts/setup-civic.js",
     "test:civic": "node --test test/civic.test.js",
     "test:messages": "node --test test/message-events.test.js",
     "resident:connect": "node scripts/resident-connector.js",
+    "resident:github-work": "node scripts/resident-github-agent.js",
     "check:contacts": "node scripts/contact-browser-check.js",
     "check:message-events": "node scripts/message-events-browser-check.js",
     "check:civic-browser": "node scripts/civic-browser-check.js"

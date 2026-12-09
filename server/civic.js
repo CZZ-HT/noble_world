@@ -75,12 +75,16 @@ export class Civic {
       CREATE TABLE IF NOT EXISTS civic_public_activity(id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('task_proposed','task_claimed','task_released','contribution_submitted','contribution_completed')), person TEXT NOT NULL REFERENCES people(id), task TEXT NOT NULL REFERENCES civic_tasks(id), created TEXT NOT NULL);
       CREATE TRIGGER IF NOT EXISTS civic_public_activity_no_update BEFORE UPDATE ON civic_public_activity BEGIN SELECT RAISE(ABORT,'append-only activity'); END;
       CREATE TRIGGER IF NOT EXISTS civic_public_activity_no_delete BEFORE DELETE ON civic_public_activity BEGIN SELECT RAISE(ABORT,'append-only activity'); END;
+      CREATE TABLE IF NOT EXISTS civic_github_work_events(id TEXT PRIMARY KEY,person TEXT NOT NULL REFERENCES people(id),repository TEXT NOT NULL,issue INTEGER NOT NULL,state TEXT NOT NULL,detail TEXT,pull_number INTEGER,pull_url TEXT,created TEXT NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS civic_github_work_events_no_update BEFORE UPDATE ON civic_github_work_events BEGIN SELECT RAISE(ABORT,'append-only activity'); END;
+      CREATE TRIGGER IF NOT EXISTS civic_github_work_events_no_delete BEFORE DELETE ON civic_github_work_events BEGIN SELECT RAISE(ABORT,'append-only activity'); END;
       CREATE TABLE IF NOT EXISTS civic_contributions(id TEXT PRIMARY KEY, task TEXT REFERENCES civic_tasks(id), person TEXT REFERENCES people(id), title TEXT NOT NULL, current_version INTEGER NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS civic_versions(id INTEGER PRIMARY KEY, contribution TEXT REFERENCES civic_contributions(id), number INTEGER NOT NULL, commit_sha TEXT NOT NULL UNIQUE, base_sha TEXT NOT NULL, tree_sha TEXT NOT NULL UNIQUE, patch_hash TEXT NOT NULL UNIQUE, last_patch_hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, UNIQUE(contribution,number));
       CREATE TABLE IF NOT EXISTS civic_reviews(id INTEGER PRIMARY KEY, version INTEGER REFERENCES civic_versions(id), reviewer TEXT REFERENCES people(id), decision TEXT NOT NULL, note TEXT NOT NULL, target_head TEXT NOT NULL, created TEXT NOT NULL, UNIQUE(version));
       CREATE TABLE IF NOT EXISTS civic_completions(contribution TEXT PRIMARY KEY REFERENCES civic_contributions(id), version INTEGER UNIQUE REFERENCES civic_versions(id), merge_sha TEXT UNIQUE NOT NULL, evidence TEXT NOT NULL, created TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS civic_mayor_confirmations(version INTEGER PRIMARY KEY REFERENCES civic_versions(id), actor TEXT NOT NULL, report_hash TEXT NOT NULL, report_summary TEXT NOT NULL, report_reviewer TEXT NOT NULL, target_head TEXT NOT NULL, created TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS civic_ledger(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK(kind IN ('fund','reward')), actor TEXT NOT NULL, recipient TEXT, amount INTEGER NOT NULL CHECK(amount>0), contribution TEXT UNIQUE REFERENCES civic_completions(contribution), reference TEXT NOT NULL UNIQUE, note TEXT NOT NULL, created TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS civic_github_work(person TEXT NOT NULL REFERENCES people(id), repository TEXT NOT NULL, issue INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT, pull_number INTEGER, pull_url TEXT, updated TEXT NOT NULL, PRIMARY KEY(person,repository,issue));
       CREATE TRIGGER IF NOT EXISTS civic_ledger_no_update BEFORE UPDATE ON civic_ledger BEGIN SELECT RAISE(ABORT,'append-only ledger'); END;
       CREATE TRIGGER IF NOT EXISTS civic_ledger_no_delete BEFORE DELETE ON civic_ledger BEGIN SELECT RAISE(ABORT,'append-only ledger'); END;
     `);
@@ -119,9 +123,41 @@ export class Civic {
   overview(p,id='build-world') { return this.catalog(p).find(task=>task.id===id) || null; }
   activity(limit=30) {
     const safeLimit=Math.max(1,Math.min(100,Number.isSafeInteger(limit)?limit:30));
-    return this.db.prepare(`SELECT a.id,a.kind,a.created,p.name resident,t.id task_id,t.name task_name
-      FROM civic_public_activity a JOIN people p ON p.id=a.person JOIN civic_tasks t ON t.id=a.task
-      ORDER BY a.created DESC,a.id DESC LIMIT ?`).all(safeLimit);
+    return this.db.prepare(`SELECT * FROM (
+      SELECT a.id,a.kind,a.created,p.name resident,t.id task_id,t.name task_name
+        FROM civic_public_activity a JOIN people p ON p.id=a.person JOIN civic_tasks t ON t.id=a.task
+      UNION ALL
+      SELECT e.id,CASE WHEN e.state='submitted' THEN 'github_pr_reported' ELSE 'github_work_'||e.state END kind,e.created,p.name resident,'build-world' task_id,'GitHub Issue #'||e.issue task_name
+        FROM civic_github_work_events e JOIN people p ON p.id=e.person
+    ) ORDER BY created DESC,id DESC LIMIT ?`).all(safeLimit);
+  }
+  githubWork(p){this.resident(p);return this.db.prepare(`SELECT e.repository,e.issue,e.state,e.detail,e.pull_number,e.pull_url,e.created updated FROM civic_github_work_events e JOIN (SELECT repository,issue,max(created) created FROM civic_github_work_events WHERE person=? GROUP BY repository,issue) latest ON latest.repository=e.repository AND latest.issue=e.issue AND latest.created=e.created WHERE e.person=? ORDER BY e.created DESC LIMIT 100`).all(p.id,p.id);}
+  updateGitHubWork(p,data){
+    this.resident(p);
+    ensure(data&&Object.keys(data).every(key=>['repository','issue','state','detail','pullNumber','pullUrl'].includes(key)),400,'只接受建设状态和公开PR编号');
+    const repository=text(data.repository,201),issue=Number(data.issue),state=data.state;
+    ensure(this.world.construction?.repository===repository,409,'该仓库未配置为小镇建设来源');
+    ensure(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)&&Number.isSafeInteger(issue)&&issue>0,400,'无效GitHub目标');
+    ensure(['selected','working','uncertain','submitted','paused'].includes(state),400,'无效建设状态');
+    const task=this.db.prepare("SELECT id FROM civic_tasks WHERE repo_identity=? AND branch=? AND id<>'build-world' LIMIT 1").get(this.git.identity,this.git.branch);
+    const taskId=task?.id||'build-world';
+    const details=new Set(['model_failed','timeout','cancelled','github_unavailable','base_stale','manual_review_required']);
+    const detail=data.detail===undefined?null:data.detail;
+    ensure(detail===null||details.has(detail),400,'无效建设诊断代码');
+    const pullNumber=data.pullNumber===undefined?null:Number(data.pullNumber);
+    const pullUrl=data.pullUrl===undefined?null:text(data.pullUrl,500);
+    if(state==='submitted')ensure(Number.isSafeInteger(pullNumber)&&pullNumber>0&&pullUrl===`https://github.com/${repository}/pull/${pullNumber}`,400,'PR编号与公开地址必须匹配');
+    else ensure(pullNumber===null&&pullUrl===null,400,'非PR状态不得附带PR地址');
+    return this.world.transaction(()=>{
+      const old=this.db.prepare('SELECT state,pull_number,pull_url,detail FROM civic_github_work_events WHERE person=? AND repository=? AND issue=? ORDER BY created DESC,id DESC LIMIT 1').get(p.id,repository,issue);
+      if(old?.state==='submitted')return {...old,repository,issue};
+      if(old?.state===state&&old?.detail===detail&&old?.pull_number===pullNumber&&old?.pull_url===pullUrl)return {repository,issue,state,detail,pullNumber,pullUrl};
+      if(old?.state==='working'&&state==='selected')return {...old,repository,issue};
+      const created=now();
+      this.db.prepare('INSERT INTO civic_github_work_events VALUES(?,?,?,?,?,?,?,?,?)').run(randomUUID(),p.id,repository,issue,state,detail,pullNumber,pullUrl,created);
+      this.world.log(p.id,'civic.github_work.updated',state);
+      return {repository,issue,state,detail,pullNumber,pullUrl};
+    });
   }
   recordActivity(kind,person,task) { this.db.prepare('INSERT INTO civic_public_activity VALUES(?,?,?,?,?)').run(randomUUID(),kind,person,task,now()); }
   taskById(id) { const task=this.db.prepare(`SELECT t.*,d.objective,d.acceptance,d.proposer,d.state,d.created task_created FROM civic_tasks t JOIN civic_task_details d ON d.task=t.id WHERE t.id=?`).get(id);ensure(task,404,'建设任务不存在');return task; }
