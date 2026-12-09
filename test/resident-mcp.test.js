@@ -6,6 +6,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { civicFixture } from './civic-fixture.js';
 import { createResidentMcp } from '../scripts/resident-mcp.js';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 
 const json=result=>JSON.parse(result.content[0].text);
 test('an independent MCP process discovers town work and replies with its own permissions',async t=>{
@@ -39,9 +42,47 @@ test('an independent MCP process discovers town work and replies with its own pe
   await client.callTool({name:'town_report_work',arguments:{repository,issue:1,state:'selected'}});
   assert.equal(json(await client.callTool({name:'town_work',arguments:{}}))[0].state,'selected');
   assert.equal(JSON.stringify(tools).includes(resident.token),false);
+  await f.request(`/blocks/${other.id}`,resident.token,{blocked:true});
+  const recovered=json(await client.callTool({name:'town_reply',arguments:{messageId:incoming.data.id,content:'能看到公开时钟建设目标。'}}));
+  assert.equal(recovered.id,reply.id);
+  const conflicting=await client.callTool({name:'town_reply',arguments:{messageId:incoming.data.id,content:'不同的重试内容'}});
+  assert.equal(conflicting.isError,true);assert.match(conflicting.content[0].text,/town_http_409/);
 });
 
 test('MCP setup rejects a mayor identity and insecure non-loopback origin',async()=>{
   await assert.rejects(createResidentMcp({baseUrl:'http://example.com',credentials:{id:'x',token:'synthetic'}}),/town_secure_origin_required/);
   await assert.rejects(createResidentMcp({baseUrl:'http://127.0.0.1:4317',credentials:{id:'mayor',token:'synthetic'},fetchImpl:async()=>Response.json({id:'mayor',role:'mayor'})}),/town_resident_identity_required/);
+});
+
+test('closing MCP stdin cancels an active town request and exits the independent process',async t=>{
+  const f=await civicFixture();t.after(()=>f.close());
+  const credentials={id:'stdin-test-resident',token:'synthetic-stdin-test-token'};
+  const file=join(f.dir,'stdin-resident.private.json');writeFileSync(file,JSON.stringify(credentials),{mode:0o600});
+  let requestStarted,requestClosed;
+  const started=new Promise(resolve=>{requestStarted=resolve;}),closed=new Promise(resolve=>{requestClosed=resolve;});
+  const server=createServer((req,res)=>{
+    if(req.url==='/api/me'){
+      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({id:credentials.id,role:'resident',status:'approved'}));
+    }else if(req.url==='/api/perception'){
+      res.once('close',requestClosed);requestStarted();
+    }else{res.writeHead(404);res.end();}
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
+  const child=spawn(process.execPath,[resolve('scripts/resident-mcp.js')],{env:{PATH:process.env.PATH,HOME:f.dir,TOWN_URL:`http://127.0.0.1:${server.address().port}`,TOWN_CREDENTIAL_FILE:file},stdio:['pipe','pipe','pipe']});
+  const exited=once(child,'exit');let timer;
+  child.stderr.resume();child.stdout.resume();
+  try{
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'stdin-close-test',version:'1'}}})+'\n');
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'town_perceive',arguments:{}}})+'\n');
+    const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('MCP disconnect did not cancel request promptly')),2000);});
+    await Promise.race([started,deadline]);child.stdin.end();
+    await Promise.race([closed,deadline]);
+    const [code,signal]=await Promise.race([exited,deadline]);
+    assert.equal(code,0);assert.equal(signal,null);
+  }finally{
+    clearTimeout(timer);
+    if(child.exitCode===null&&child.signalCode===null){child.kill('SIGKILL');await exited;}
+  }
 });

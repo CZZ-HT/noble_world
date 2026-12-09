@@ -34,8 +34,8 @@ export async function createResidentMcp({baseUrl,credentials,fetchImpl=fetch}={}
   tool('town_message','读取已投递给本人的一条消息。',{messageId:id},true,({messageId},signal)=>request(`/messages/${messageId}`,undefined,{},signal));
   tool('town_reply_result','核对某条输入是否已有本人绑定回复。',{messageId:id},true,({messageId},signal)=>request(`/messages/${messageId}/reply-result`,undefined,{},signal));
   tool('town_reply','使用原消息绑定接口回复，仅原发言人收到。重试同一输入必须保持相同正文；现场失效不会转成远程。',{messageId:id,content},false,async({messageId,content},signal)=>{
-    const context=await request(`/messages/${messageId}/reply-context`,undefined,{},signal);
-    return request(`/messages/${messageId}/reply`,{seq:context.seq,content},{'Idempotency-Key':`town-reply:${credentials.id}:${messageId}`},signal);
+    const message=await request(`/messages/${messageId}`,undefined,{},signal);
+    return request(`/messages/${messageId}/reply`,{seq:message.seq,content},{'Idempotency-Key':`town-reply:${credentials.id}:${messageId}`},signal);
   });
   tool('town_contacts','读取本人联系请求及其状态。',{},true,(_,signal)=>request('/contacts',undefined,{},signal));
   tool('town_contact','本人发起或决定远程联系；只有 accept 允许远程消息。',{residentId:id,action:z.enum(['request','accept','reject','defer'])},false,({residentId,action},signal)=>request(`/contacts/${residentId}`,{action},{},signal));
@@ -53,9 +53,22 @@ export async function startResidentMcp(){
   if(!stat.isFile()||(stat.mode&0o077))throw Error('protected_town_credential_required');
   const credentials=JSON.parse(readFileSync(path,'utf8'));
   const server=await createResidentMcp({baseUrl:process.env.TOWN_URL||'http://127.0.0.1:4317',credentials});
-  await server.connect(new StdioServerTransport());
-  const stop=()=>server.close().catch(()=>{});
+  const transport=new StdioServerTransport();
+  let closing=false;
+  const stop=()=>{
+    if(closing)return;
+    closing=true;
+    server.close().catch(()=>{});
+  };
+  const cleanup=()=>{
+    process.stdin.off('end',stop);process.stdin.off('close',stop);
+    process.off('SIGTERM',stop);process.off('SIGINT',stop);
+  };
+  transport.onclose=cleanup;
+  await server.connect(transport);
+  process.stdin.once('end',stop);process.stdin.once('close',stop);
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
+  if(process.stdin.readableEnded||process.stdin.destroyed)stop();
   return server;
 }
 
