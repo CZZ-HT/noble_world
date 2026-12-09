@@ -6,12 +6,13 @@ const failure=(code,fatal=false)=>Object.assign(new Error(code),{code,fatal});
 
 // Direct callbacks must be trusted, nonblocking and cooperate with AbortSignal.
 export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,handler,onState=()=>{},fetchImpl=fetch,synthetic=false,
-  requestTimeoutMs=5000,handlerTimeoutMs=20000,readyTimeoutMs=3000,heartbeatMs=8000,readyTtlMs=16000,contactIntervalMs=5000,autonomyIntervalMs=300000,streamOptions={}}) {
+  requestTimeoutMs=5000,handlerTimeoutMs=20000,readyTimeoutMs=3000,handlerCancellationGraceMs=1000,heartbeatMs=8000,readyTtlMs=16000,contactIntervalMs=5000,autonomyIntervalMs=300000,streamOptions={}}) {
   if(!handler||typeof handler.onMessage!=='function'||!decisions)throw failure('handler_configuration_required',true);
   for(const [value,maximum] of [[requestTimeoutMs,5000],[handlerTimeoutMs,90000],[readyTimeoutMs,3000],[heartbeatMs,8000],[readyTtlMs,16000]]){
     if(!Number.isFinite(value)||value<=0||value>maximum)throw failure('invalid_runtime_deadline',true);
   }
   if(!Number.isFinite(contactIntervalMs)||contactIntervalMs<1)throw failure('invalid_contact_interval',true);
+  if(!Number.isSafeInteger(handlerCancellationGraceMs)||handlerCancellationGraceMs<1||handlerCancellationGraceMs>5000)throw failure('invalid_cancellation_grace',true);
   if(!Number.isSafeInteger(autonomyIntervalMs)||autonomyIntervalMs<1000||autonomyIntervalMs>86400000)throw failure('invalid_autonomy_interval',true);
   const base=new URL(baseUrl),{id,token}=credentials;
   if(base.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(base.hostname)||base.username||base.password)throw failure('loopback_required',true);
@@ -39,13 +40,23 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
     const operation=new AbortController(),cancel=()=>operation.abort();
     signal.addEventListener('abort',cancel,{once:true});
     if(signal.aborted)operation.abort();
-    let timer;
-    try{return await Promise.race([Promise.resolve().then(()=>{if(operation.signal.aborted)throw failure('handler_cancelled',true);return fn(operation.signal);}),new Promise((_,reject)=>{
-      const abort=()=>reject(failure('handler_deadline',true));
-      operation.signal.addEventListener('abort',abort,{once:true});
-      if(operation.signal.aborted)abort();
-      timer=setTimeout(()=>operation.abort(),timeoutMs);
-    })]);}finally{clearTimeout(timer);signal.removeEventListener('abort',cancel);}
+    let timeoutTimer,graceTimer,abort,settled=false;
+    const running=Promise.resolve().then(()=>{if(operation.signal.aborted)throw failure('handler_cancelled',true);return fn(operation.signal);});
+    running.then(()=>{settled=true;},()=>{settled=true;});
+    try{
+      return await Promise.race([running,new Promise((_,reject)=>{
+        abort=()=>reject(failure('handler_cancelled',true));
+        operation.signal.addEventListener('abort',abort,{once:true});
+        if(operation.signal.aborted)abort();
+        timeoutTimer=setTimeout(()=>{reject(failure('handler_deadline',true));operation.abort();},timeoutMs);
+      })]);
+    }catch(error){
+      if(operation.signal.aborted&&!settled){
+        const released=await Promise.race([running.then(()=>true,()=>true),new Promise(resolve=>{graceTimer=setTimeout(()=>resolve(false),handlerCancellationGraceMs);})]);
+        if(!released)throw failure('handler_unresponsive',true);
+      }
+      throw error;
+    }finally{clearTimeout(timeoutTimer);clearTimeout(graceTimer);signal.removeEventListener('abort',cancel);if(abort)operation.signal.removeEventListener('abort',abort);}
   };
   const checkReady=async signal=>{
     const result=await bounded(inner=>handler.ready?.({signal:inner,timeoutMs:readyTimeoutMs}),signal,readyTimeoutMs);
@@ -109,7 +120,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
       }
       if(!stopped&&streamOpen&&!busy&&typeof handler.onTick==='function'){
         const key=`autonomy:${id}`,previous=decisions.get(key);
-        if(previous&&['autonomy-handling','autonomy-uncertain'].includes(previous.kind))throw failure('autonomy_outcome_uncertain',true);
+        if(previous&&['autonomy-handling','autonomy-uncertain'].includes(previous.kind)){state('autonomy_paused');return;}
         const nextAt=previous?.kind==='autonomy-done'?Number(previous.receipt):0;
         if(nextAt>Date.now())return;
         busy=true;
@@ -126,6 +137,10 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
           decisions.save(key,0,'autonomy-done',result?.summary||null,String(Date.now()+autonomyIntervalMs));state('autonomy_completed');
         }catch(error){
           if(decisions.get(key)?.kind==='autonomy-handling')decisions.save(key,0,'autonomy-uncertain');
+          if(decisions.get(key)?.kind==='autonomy-uncertain'&&error.code!=='handler_unresponsive'){
+            await checkReady(controller.signal);
+            state('autonomy_paused');return;
+          }
           throw error;
         }finally{
           busy=false;

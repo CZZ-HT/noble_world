@@ -86,7 +86,7 @@ test('quarantined uncertain message is retained without replay and later message
 test('synthetic mode refuses ordinary town service and readiness cannot wait forever',async t=>{
   const f=await fixture(t);
   const runtime=f.start({ready:()=>new Promise(()=>{}),onMessage:async()=>null},{readyTimeoutMs:20});
-  await assert.rejects(runtime.done,/handler_deadline/);assert.equal(f.world.body(f.b.id).presence,'offline');
+  await assert.rejects(runtime.done,/handler_(deadline|unresponsive)/);assert.equal(f.world.body(f.b.id).presence,'offline');
   const rejected=f.start({onMessage:async()=>null},{fetchImpl:async(url,options)=>url.pathname==='/api/public'?Response.json({syntheticRuntimeAllowed:false}):fetch(url,options)});
   await assert.rejects(rejected.done,/synthetic_requires_isolated_server/);assert.equal(f.world.body(f.b.id).presence,'offline');
 });
@@ -178,11 +178,13 @@ test('autonomous turns run without an incoming message and serialize with chat',
 });
 
 test('an interrupted autonomous turn never invokes the model again on restart',async t=>{
-  const f=await fixture(t),key=`autonomy:${f.b.id}`;let calls=0;
+  const f=await fixture(t),key=`autonomy:${f.b.id}`;let calls=0,messages=0;
   f.decisions.save(key,0,'autonomy-handling');
-  const runtime=f.start({ready:async()=>true,onTick:async()=>{calls++;return null;},onMessage:async()=>null},{contactIntervalMs:10});
-  await assert.rejects(runtime.done,/autonomy_outcome_uncertain/);
-  assert.equal(calls,0);assert.equal(f.decisions.get(key).kind,'autonomy-handling');assert.equal(f.world.body(f.b.id).presence,'offline');
+  const runtime=f.start({ready:async()=>true,onTick:async()=>{calls++;return null;},onMessage:async()=>{messages++;return null;}},{contactIntervalMs:10});
+  await until(()=>f.world.body(f.b.id).presence==='online');
+  const input=f.send();await until(()=>f.decisions.get(input.id)?.kind==='no-reply');
+  assert.equal(calls,0);assert.equal(messages,1);assert.equal(f.decisions.get(key).kind,'autonomy-handling');
+  await runtime.stop();
 });
 
 test('explicit quarantine archives the unknown outcome and passes reconciliation into the next turn',async t=>{
@@ -207,8 +209,38 @@ test('stream disconnect cancels an autonomous turn and preserves uncertain outco
   const runtime=f.start({ready:async()=>true,onTick:async({signal})=>{
     started=true;return new Promise((_,reject)=>signal.addEventListener('abort',()=>{cancelled=true;reject(Error('cancelled'));},{once:true}));
   },onMessage:async()=>null},{contactIntervalMs:10,handlerTimeoutMs:800});
-  await until(()=>started);f.world.events.close();await assert.rejects(runtime.done);
+  await until(()=>started);f.world.events.close();await until(()=>f.decisions.get(`autonomy:${f.b.id}`)?.kind==='autonomy-uncertain');await runtime.stop();
   assert.equal(cancelled,true);assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-uncertain');assert.equal(f.world.body(f.b.id).presence,'offline');
+});
+
+test('autonomous timeout waits for cancellation cleanup, pauses only autonomy and still handles chat',async t=>{
+  const f=await fixture(t);let calls=0,messages=0,active=false,cleaned=false;
+  const runtime=f.start({ready:async()=>!active,onTick:async({signal})=>{
+    calls++;active=true;
+    return new Promise((_,reject)=>signal.addEventListener('abort',()=>setTimeout(()=>{active=false;cleaned=true;reject(Error('cancelled'));},40),{once:true}));
+  },onMessage:async()=>{assert.equal(active,false);messages++;return {content:'仍能回应'};}},{contactIntervalMs:10,handlerTimeoutMs:60,handlerCancellationGraceMs:200});
+  await until(()=>cleaned);await until(()=>f.decisions.get(`autonomy:${f.b.id}`)?.kind==='autonomy-uncertain');
+  const input=f.send();await until(()=>f.decisions.get(input.id)?.kind==='replied');
+  assert.equal(calls,1);assert.equal(messages,1);assert.equal(f.world.body(f.b.id).presence,'online');
+  await runtime.stop();
+});
+
+test('autonomous handler that ignores cancellation still stops the resident',async t=>{
+  const f=await fixture(t);let messages=0;
+  const runtime=f.start({ready:async()=>true,onTick:()=>new Promise(()=>{}),onMessage:async()=>{messages++;return null;}},
+    {contactIntervalMs:10,handlerTimeoutMs:30,handlerCancellationGraceMs:30});
+  await assert.rejects(runtime.done,/handler_unresponsive/);
+  assert.equal(messages,0);assert.equal(f.world.body(f.b.id).presence,'offline');
+  assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-uncertain');
+});
+
+test('failed health verification after an autonomous error keeps the resident offline',async t=>{
+  const f=await fixture(t);let failed=false;
+  const runtime=f.start({ready:async()=>!failed,onTick:async()=>{failed=true;throw Error('provider failed');},onMessage:async()=>assert.fail('unhealthy handler must not receive messages')},
+    {contactIntervalMs:10});
+  await assert.rejects(runtime.done,/handler_not_ready/);
+  assert.equal(f.world.body(f.b.id).presence,'offline');
+  assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-uncertain');
 });
 
 test('disconnect during perception does not start an autonomous callback or save an unknown action',async t=>{
