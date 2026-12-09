@@ -8,7 +8,7 @@ const fault=code=>Object.assign(new Error(code),{code,fatal:true});
 export const replySchema={type:'object',properties:{content:{type:['string','null']}},required:['content'],additionalProperties:false};
 const contactSchema={type:'object',properties:{decision:{enum:['accept','reject',null]}},required:['decision'],additionalProperties:false};
 const autonomySchema={type:'object',properties:{summary:{type:'string',maxLength:2000}},required:['summary'],additionalProperties:false};
-const townToolNames=new Set(['town_me','town_perceive','town_construction','town_issue','town_tasks','town_propose_task','town_claim_task','town_release_task','town_work','town_report_work','town_profile','town_contacts','town_contact','town_send_remote']);
+const townToolNames=new Set(['town_me','town_perceive','town_construction','town_issue','town_github_identity','town_github_identity_challenge','town_github_identity_verify','town_tasks','town_propose_task','town_claim_task','town_release_task','town_work','town_report_work','town_profile','town_contacts','town_contact','town_send_remote']);
 const denialMetadata=result=>{
   const entries=Array.isArray(result.permission_denials)?result.permission_denials:[];
   const deniedToolNames=[...new Set(entries.map(entry=>typeof entry?.tool_name==='string'?entry.tool_name.replace(/^mcp__town__/,''):'').filter(name=>townToolNames.has(name)))];

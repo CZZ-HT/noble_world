@@ -203,10 +203,11 @@ export function createGitHubRestClient({repository,headRepository=repository,tok
     },
     async verifyAccess(expectedLogin){
       if(typeof expectedLogin!=='string'||!/^[-A-Za-z0-9]+$/.test(expectedLogin))throw fail('github_identity_required');
-      const user=await apiRequest('user');if(user?.login?.toLowerCase()!==expectedLogin.toLowerCase())throw fail('github_identity_mismatch');
+      const user=await apiRequest('user');if(user?.login?.toLowerCase()!==expectedLogin.toLowerCase()||!Number.isSafeInteger(user.id)||user.id<1)throw fail('github_identity_mismatch');
       const fork=await apiRequest(`repos/${headRepository}`);if(!fork||fork.private!==false||fork.full_name?.toLowerCase()!==headRepository.toLowerCase()||fork.owner?.login?.toLowerCase()!==expectedLogin.toLowerCase()||fork.permissions?.push!==true)throw fail('github_head_repository_mismatch');
       const upstream=await apiRequest(`repos/${repository}`);if(!upstream||upstream.private!==false||fork.fork!==true||fork.parent?.full_name?.toLowerCase()!==repository.toLowerCase())throw fail('github_fork_upstream_mismatch');
-      return {login:user.login,headRepository:fork.full_name,permission:'write'};
+      if(fork.owner.id!==user.id)throw fail('github_fork_identity_mismatch');
+      return {login:user.login,githubId:user.id,headRepository:fork.full_name,permission:'write'};
     },
     async listOpenIssues(){const rows=[];for(let page=1;page<=10;page++){const batch=await request(repository,`issues?state=open&per_page=100&page=${page}`);if(!Array.isArray(batch))throw fail('github_invalid_issue_list');rows.push(...batch.filter(row=>!row.pull_request));if(batch.length<100)return rows;}throw fail('github_page_limit');},
     async reconcilePullRequest({changes,baseCommit,branch,baseBranch='main'}){

@@ -101,13 +101,13 @@ test('resident refuses issue URLs from other repositories and changes outside th
 test('GitHub identity verification requires the resident-owned writable fork of the selected upstream',async()=>{
   const fetchImpl=async url=>{
     const path=new URL(url).pathname;
-    if(path==='/user')return Response.json({login:'resident-account'});
-    if(path==='/repos/resident-account/town')return Response.json({private:false,full_name:'resident-account/town',owner:{login:'resident-account'},permissions:{push:true},fork:true,parent:{full_name:'CZZ-HT/noble_world'}});
+    if(path==='/user')return Response.json({login:'resident-account',id:112});
+    if(path==='/repos/resident-account/town')return Response.json({private:false,full_name:'resident-account/town',owner:{login:'resident-account',id:112},permissions:{push:true},fork:true,parent:{full_name:'CZZ-HT/noble_world'}});
     if(path==='/repos/CZZ-HT/noble_world')return Response.json({private:false,full_name:'CZZ-HT/noble_world'});
     throw Error(`unexpected ${path}`);
   };
   const client=createGitHubRestClient({repository:'CZZ-HT/noble_world',headRepository:'resident-account/town',token:'resident-github-private-token-long',fetchImpl});
-  assert.deepEqual(await client.verifyAccess('resident-account'),{login:'resident-account',headRepository:'resident-account/town',permission:'write'});
+  assert.deepEqual(await client.verifyAccess('resident-account'),{login:'resident-account',githubId:112,headRepository:'resident-account/town',permission:'write'});
   await assert.rejects(client.verifyAccess('somebody-else'),/github_identity_mismatch/);
 });
 

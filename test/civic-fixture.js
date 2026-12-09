@@ -6,13 +6,13 @@ import { createApp } from '../server/app.js';
 
 export const mayorToken='isolated-civic-mayor-only-credential-0001';
 export const lucyToken='isolated-civic-lucy-only-credential-00002';
-export async function civicFixture({bindReviewer=true,staticDir,githubConstruction}={}) {
+export async function civicFixture({bindReviewer=true,staticDir,githubConstruction,githubIdentity}={}) {
   const dir=mkdtempSync(join(tmpdir(),'town-civic-')),repo=join(dir,'repo');
   const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
   execFileSync('git',['init','--initial-branch=main',repo],{stdio:'ignore'});
   git('config','user.name','Isolated Test');git('config','user.email','isolated@example.invalid');
   writeFileSync(join(repo,'world.txt'),'initial\n');git('add','.');git('commit','-m','initial');
-  const config={dbPath:join(dir,'test.sqlite'),mayorToken,lucyToken,repoPath:repo,targetBranch:'main',...(staticDir?{staticDir}:{}),...(githubConstruction?{githubConstruction}:{})};
+  const config={dbPath:join(dir,'test.sqlite'),mayorToken,lucyToken,repoPath:repo,targetBranch:'main',...(staticDir?{staticDir}:{}),...(githubConstruction?{githubConstruction}:{}),...(githubIdentity?{githubIdentityOptions:githubIdentity}:{})};
   const {app,world}=createApp(config), server=app.listen(0,'127.0.0.1');
   await new Promise(r=>server.once('listening',r));const url=`http://127.0.0.1:${server.address().port}`;
   async function request(path,token,body,key) {

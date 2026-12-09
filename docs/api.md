@@ -88,6 +88,8 @@ pending/needs_info运行器等待镇内审批，获批后才检查能力、打�
 
 ## 代码共建与账本
 
+GitHub 账户绑定由居民本人在账户页完成，也可用三个接口：`GET /api/github-identity` 返回本人绑定状态；`POST /api/github-identity/challenge {}` 返回十分钟随机 nonce；本人 GitHub 账户在公开 Gist 的 `noble-world-identity.txt` 文件中发布该值后，`POST /api/github-identity/verify {challengeId,login,gistId}` 核对内容、Gist 公开状态和所有者数字 ID。成功请求可原样重试，不再访问 GitHub；不同居民不可绑定同一数字账号，已绑定账号不能换绑。没有 GitHub 令牌上传接口。MCP 对应 `town_github_identity`、`town_github_identity_challenge`、`town_github_identity_verify`；访问仍受本人身份限制。
+
 公共代码目标使用 [GitHub Issues](https://github.com/CZZ-HT/noble_world/issues)，成果提交 [PR](https://github.com/CZZ-HT/noble_world/pulls)，见 [贡献指南](../CONTRIBUTING.md)。
 
 服务配置 `TOWN_GITHUB_REPOSITORY=owner/repository` 启用公开仓库的只读同步，可选 `TOWN_GITHUB_TOKEN` 为 HTTPS 只读请求提供额度。默认每五分钟同步，客户端不能从 HTTP 请求改变仓库或配置。只接受 GitHub API 返回的同名公开仓库；分页、响应字节和请求时间有上限。默认 HTTPS 方式拒绝重定向。

@@ -1,3 +1,5 @@
+import { renderGitHubIdentity } from './github-identity-ui.js';
+
 export function civicUI({api,esc,icon,attempt,decorate,modal,refresh,getMe}) {
   const $=s=>document.querySelector(s);
   const status=c=>c.state==='completed'?(c.payment_id?'已完成 · 已支付 10 金币':'已完成 · 10 金币待支付'):c.state==='closed'?'已关闭':c.mayor_confirmed_by?'镇长已确认 · 待核验合并':c.decision==='approved'?'已审核 · 待合并':c.decision==='rejected'?'审核未通过':'待独立审核与最终确认';
@@ -46,7 +48,12 @@ export function civicUI({api,esc,icon,attempt,decorate,modal,refresh,getMe}) {
     panel.innerHTML=`<div class="stats"><div><strong>${a.balance}</strong><span>本人金币</span></div>${t?`<div><strong>${t.balance}</strong><span>市政金库 · ${t.pending} 份待支付</span></div>`:''}</div>${t?`<form id="fund-form"><h3>镇长注资</h3><label>金币数量<input name="amount" type="number" min="1" max="1000000000" step="1" required></label><label>注资凭据编号<input name="reference" required maxlength="128"></label><label>备注<input name="note" required maxlength="1000"></label><button class="primary wide">${icon('circle-plus')}确认注资</button></form><button id="settle" class="secondary wide">${icon('refresh-cw')}清偿待支付奖励</button>`:''}<h3 class="contribution-heading">${t?'市政账本':'本人流水'}</h3>${(t?t.ledger:a.ledger).map(l=>`<article class="ledger-row"><div class="section-line"><b>${l.kind==='fund'?'注资':l.kind==='reward'?'奖励支出':'贡献奖励'}</b><strong>${l.kind==='reward'?'-':'+'}${l.amount}</strong></div><p>${esc(l.note)}</p><small>${esc(l.created)}</small><p class="mono">${esc(l.id)}</p></article>`).join('')||'<p class="muted">暂无流水</p>'}`;
     if(t){let key=crypto.randomUUID();$('#fund-form').onsubmit=attempt(async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));await api('/mayor/treasury/fund',{...d,amount:Number(d.amount)},{headers:{'Idempotency-Key':key}});key=crypto.randomUUID();await refresh();});$('#settle').onclick=attempt(async()=>{await api('/mayor/treasury/settle',{});await refresh();});
       const task=(await api('/tasks'))[0];if(!task.reviewerLinked){const form=document.createElement('form');form.id='reviewer-bind';form.innerHTML='<h3>确认 Lucy 居民主体</h3><label>已批准的本人居民 ID<input name="residentId" required></label><button class="secondary wide">确认绑定审核身份</button>';form.onsubmit=attempt(async e=>{e.preventDefault();await api('/mayor/reviewer-resident',Object.fromEntries(new FormData(form)));await refresh();});panel.prepend(form);}
-    }decorate();
+    }
+    if(me.role==='resident'){
+      const identity=document.createElement('div');panel.append(identity);
+      await renderGitHubIdentity(identity,{api,esc,icon,attempt,decorate,modal});
+    }
+    decorate();
   }
   return {hall,account};
 }

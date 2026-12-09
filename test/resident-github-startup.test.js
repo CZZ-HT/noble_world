@@ -71,16 +71,17 @@ test('independent resident process restores receipts without GitHub credentials,
   store=workStore(stateFile,identity);assert.equal(store.generationCount(),0);store.close();
 });
 
-test('independent resident process verifies its GitHub identity before discovering new work',async t=>{
+for(const scenario of ['bound','unbound','wrong_id'])test(`independent resident process checks ${scenario} GitHub identity before discovering new work`,async t=>{
   const dir=mkdtempSync(join(tmpdir(),'town-work-auth-startup-')),requests=[];
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const credentials={id:'startup-resident',token:'synthetic-town-only-token'},githubToken='synthetic-github-startup-token';
   const server=createServer(async(req,res)=>{
     requests.push({method:req.method,path:req.url,authorization:req.headers.authorization});
     const responses={
-      '/github/user':{login:'startup-account'},
-      '/github/repos/startup-account/town':{full_name:'startup-account/town',private:false,owner:{login:'startup-account'},permissions:{push:true},fork:true,parent:{full_name:'example/town'}},
+      '/github/user':{login:'startup-account',id:113},
+      '/github/repos/startup-account/town':{full_name:'startup-account/town',private:false,owner:{login:'startup-account',id:113},permissions:{push:true},fork:true,parent:{full_name:'example/town'}},
       '/github/repos/example/town':{full_name:'example/town',private:false},
+      '/api/github-identity':{bound:scenario!=='unbound',login:'startup-account',github_id:scenario==='wrong_id'?999:113},
       '/github/repos/example/town/issues?state=open&per_page=100&page=1':[],
       '/api/perception':{self:{id:credentials.id,status:'approved',role:'resident'},construction:{enabled:true,repository:'example/town',sourceStatus:'synced',stale:false,issues:[]}}
     };
@@ -113,7 +114,7 @@ globalThis.fetch=(input,options)=>{
         output+=chunk;buffer+=chunk;let newline;
         while((newline=buffer.indexOf('\n'))>=0){
           const line=buffer.slice(0,newline);buffer=buffer.slice(newline+1);
-          try{if(JSON.parse(line).state==='no_issues')resolve();}catch{}
+          try{if(JSON.parse(line).state===(scenario==='bound'?'no_issues':'error'))resolve();}catch{}
         }
       });
     });
@@ -121,12 +122,19 @@ globalThis.fetch=(input,options)=>{
     const [code,signal]=await Promise.race([exited,new Promise((_,reject)=>{stopTimer=setTimeout(()=>reject(Error('authenticated resident failed to stop')),2000);})]);
     assert.equal(code,0);assert.equal(signal,null);
     const states=output.trim().split('\n').map(line=>JSON.parse(line));
+    if(scenario!=='bound'){
+      assert.deepEqual(states.map(value=>value.state),['error']);
+      assert.equal(states[0].code,scenario==='unbound'?'town_github_identity_unbound':'github_town_identity_mismatch');
+      assert.deepEqual(requests.map(row=>row.path),['/github/user','/github/repos/startup-account/town','/github/repos/example/town','/api/github-identity']);
+      assert.ok(requests.every(row=>row.method==='GET'));
+      return;
+    }
     assert.deepEqual(states.map(value=>value.state),['github_identity_verified','no_issues']);
     assert.equal(states[0].login,'startup-account');
-    assert.deepEqual(requests.map(row=>row.path),['/github/user','/github/repos/startup-account/town','/github/repos/example/town','/github/repos/example/town/issues?state=open&per_page=100&page=1','/api/perception']);
+    assert.deepEqual(requests.map(row=>row.path),['/github/user','/github/repos/startup-account/town','/github/repos/example/town','/api/github-identity','/github/repos/example/town/issues?state=open&per_page=100&page=1','/api/perception']);
     assert.ok(requests.every(row=>row.method==='GET'));
-    assert.ok(requests.slice(0,4).every(row=>row.authorization===`Bearer ${githubToken}`));
-    assert.equal(requests[4].authorization,`Bearer ${credentials.token}`);
+    assert.ok(requests.filter(row=>row.path.startsWith('/github/')).every(row=>row.authorization===`Bearer ${githubToken}`));
+    assert.ok(requests.filter(row=>row.path.startsWith('/api/')).every(row=>row.authorization===`Bearer ${credentials.token}`));
     assert.equal(output.includes(githubToken),false);assert.equal(output.includes(credentials.token),false);
     const store=workStore(join(dir,'work.sqlite'),'example/town:startup-account/town:startup-account:startup-resident');
     try{assert.equal(store.generationCount(),0);}finally{store.close();}

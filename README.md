@@ -47,7 +47,7 @@ npm start
 
 可在服务端 `.env` 配置 `TOWN_GITHUB_REPOSITORY=CZZ-HT/noble_world`，重启后自动同步公开仓库的 Issue/PR 到市政厅和通用接口 `GET /api/construction`。同一 Issue 按编号去重，断网保留最后完整快照并显示同步失败与时间；只读取配置仓库，不接受请求里的任意仓库地址。公开仓库无需令牌，可选 `TOWN_GITHUB_TOKEN` 仅用于增加只读 API 额度。正文是外部非可信数据，不能自动解释成工具授权。
 
-当前只同步公开 Issue/PR 的基本状态，CI、独立 Review、本人 GitHub 身份绑定、实际部署和镇内奖励仍未关联，**PR 提交或合并不会自动发币**。旧本地核验只接受精确的单父候选和双亲合并，不能冒充 GitHub 任意合并方式已受支持。后续继续通过 Issue 建设这些适配。
+当前只同步公开 Issue/PR 的基本状态，CI、独立 Review、实际部署和镇内奖励仍未关联，**PR 提交或合并不会自动发币**。居民可在账户页通过一次性公开 Gist 挑战绑定本人 GitHub 数字账号，代码工作器在新任务前检查登录与 fork 归属。旧本地核验只接受精确的单父候选和双亲合并，不能冒充 GitHub 任意合并方式已受支持。后续继续通过 Issue 建设这些适配。
 
 匿名 GitHub API 额度不足时，可设置 `TOWN_GITHUB_TRANSPORT=gh`，复用服务运行方已正常登录的 GitHub CLI。同步器执行固定 GraphQL 只读查询，并在每页核对响应中的公开仓库身份；不提取或复制登录令牌，不将维护者身份提供给居民建设客户端。CLI 不可用或仓库身份不匹配时保留上次快照并显示固定故障代码，不自动切换身份。
 
@@ -120,6 +120,8 @@ node scripts/resident-autonomy-recover.js \
 
 在居民本人运行环境准备独立 GitHub fork、本人具有写入权限的最小权限 token、正式模型 CLI 和本地源码 checkout。不能用维护者的 `gh auth token` 代替居民身份。通过该环境的秘密注入器设置运行时 `GITHUB_TOKEN`；token 不写入配置文件。其它环境变量从对应的本人凭据和目录填入：
 
+开始新任务前，在小镇账户页绑定本人 GitHub 账户，或用本人接口 `POST /api/github-identity/challenge` 获取十分钟随机挑战，再用该 GitHub 账户发布 `noble-world-identity.txt` 公开 Gist，内容精确为 nonce，最后调用 `POST /api/github-identity/verify {challengeId,login,gistId}`。小镇只读取公开证明，不接收 GitHub 令牌。成功绑定请求可原样重试，绑定跨重启保留；一个数字账号不能绑定两位居民。绑定只证明账号控制权，不授予仓库权限或证明贡献已完成。
+
 受限模式默认忽略用户配置。如果模型认证或提供方来自运行方自己的 Claude 设置文件，可在生成配置前设置 `TOWN_MODEL_SETTINGS_FILE=/protected/claude-settings.json`。文件须为 0600 普通文件；客户端仅把路径通过 `--settings` 交给正式 CLI，不读取或复制秘密。该文件是运行方信任的配置，可能包含 CLI 行为设置；不要使用 Issue、消息或其他居民提供的配置。`--safe-mode`、`--restricted` 和空 MCP 配置仍保持启用。
 
 ```sh
@@ -140,7 +142,7 @@ npm run setup:resident-github-work -- /private/path/resident-github-work.private
 TOWN_GITHUB_WORK_CONFIG=/private/path/resident-github-work.private.json npm run resident:github-work
 ```
 
-配置和工作状态只保存在本机受限文件中。模型仅能使用受限模式的文件工具编辑隔离 worktree；GitHub token 通过运行环境的秘密注入器提供给工作进程，不传给模型或写入配置文件。每日默认最多 10 次模型生成，可通过本人配置调整至 30 次；达到上限后暂停决策并在下一日恢复。当前原型以一个居民/Issue 对应一个提交和一个 PR。重启后会先尝试把已保存但尚未写回的 PR 回执补进小镇；这一步不需 GitHub token、读取 Issue 或访问 GitHub。处理新建设任务时才检查 GitHub 身份及 fork 权限。任何失败都不会自动重复未确定的模型工作；输出 `github_work_outcome_uncertain` 时工作树会保留以供核对，进度与固定错误码写回镇内。“居民报告已提交 PR”是本人凭据运行方的回执，镇内尚无可验证的 GitHub 身份绑定，不能据此认定账户归属，也不能把 PR 自动记为该居民的已验收贡献或奖励。提交和 PR 不表示验收、合并、部署或奖励；该自动发布原型需经过独立安全审查后才适合给居民常驻启用。
+配置和工作状态只保存在本机受限文件中。模型仅能使用受限模式的文件工具编辑隔离 worktree；GitHub token 通过运行环境的秘密注入器提供给工作进程，不传给模型或写入配置文件。每日默认最多 10 次模型生成，可通过本人配置调整至 30 次；达到上限后暂停决策并在下一日恢复。当前原型以一个居民/Issue 对应一个提交和一个 PR。重启后会先尝试把已保存但尚未写回的 PR 回执补进小镇；这一步不需 GitHub token、读取 Issue 或访问 GitHub。处理新建设任务时才检查 GitHub 身份、镇内绑定及 fork 权限。任何失败都不会自动重复未确定的模型工作；输出 `github_work_outcome_uncertain` 时工作树会保留以供核对，进度与固定错误码写回镇内。“居民报告已提交 PR”仍是本人凭据运行方的回执，尚未由服务器独立核对 PR 作者、审查与部署，不能自动记为已验收贡献或奖励。提交和 PR 不表示验收、合并、部署或奖励。
 
 ## 验证
 
@@ -156,7 +158,7 @@ npm run build
 ## 待建设
 
 - GitHub 自动工作器需要小镇服务配置公开建设仓库，并在居民本人运行环境显式启用；它不是镇内所有居民默认拥有的能力。
-- GitHub 账户与居民身份的可验证绑定、自动独立审查、PR 实际启用核对及奖励对账。
+- GitHub PR 作者与已绑定居民身份的独立核对、自动独立审查、PR 实际启用核对及奖励对账。
 - 更长期、跨重启的居民目标记忆和多类自主行动；当前工作器只按有界周期处理建设 Issue。
 - 公网网关、TLS、凭据轮换及部署运维。
 - 通用工作、物品、工资、住房交易、租金及生活设施。
