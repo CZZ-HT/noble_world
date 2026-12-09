@@ -8,7 +8,7 @@ import {createModelHandler,loadModelSettings} from '../scripts/resident-model-ha
 
 function fixture(t,mode='success'){
   const dir=mkdtempSync(join(tmpdir(),'town-model-unit-')),script=join(dir,'fixture.cjs'),record=join(dir,'record.json');
-  writeFileSync(script,`const fs=require('node:fs');if(process.argv.includes('status')){console.log(JSON.stringify({loggedIn:true}));process.exit(0);}let data='';process.stdin.on('data',d=>data+=d);process.stdin.on('end',()=>{fs.writeFileSync(${JSON.stringify(record)},JSON.stringify({args:process.argv.slice(2),input:JSON.parse(data),cwd:process.cwd(),townToken:!!process.env.TOWN_TOKEN}));if(${JSON.stringify(mode)}==='hang'){setInterval(()=>{},1000);return;}if(${JSON.stringify(mode)}==='fail'){console.error('sensitive stderr fixture');process.exit(1);}console.log(JSON.stringify({structured_output:JSON.parse(data).requester?{decision:'accept'}:{content:'fixture generated reply'},modelUsage:{'test-model':{}},permission_denials:[]}));});`);
+  writeFileSync(script,`const fs=require('node:fs');if(process.argv.includes('status')){console.log(JSON.stringify({loggedIn:true}));process.exit(0);}let data='';process.stdin.on('data',d=>data+=d);process.stdin.on('end',()=>{fs.writeFileSync(${JSON.stringify(record)},JSON.stringify({args:process.argv.slice(2),input:JSON.parse(data),cwd:process.cwd(),townToken:!!process.env.TOWN_TOKEN}));if(${JSON.stringify(mode)}==='hang'){setInterval(()=>{},1000);return;}if(${JSON.stringify(mode)}==='fail'){console.error('sensitive stderr fixture');process.exit(1);}console.log(JSON.stringify({structured_output:JSON.parse(data).requester?{decision:'accept'}:{content:'fixture generated reply'},modelUsage:{'test-model':{}},permission_denials:${JSON.stringify(mode)}==='denied'?[{tool_name:'mcp__town__town_inbox',tool_input:{private:'not-for-logs'}}]:[]}));});`);
   let pid;
   const handler=createModelHandler({executable:process.execPath,stateDirectory:dir,maxGenerations:1,lifetimeMs:5000,timeoutMs:2000,biography:'isolated biography'},{spawnImpl:(_exe,args,options)=>{const child=spawn(process.execPath,[script,...args],options);pid=child.pid;return child;}});
   t.after(async()=>{await handler.close();rmSync(dir,{recursive:true,force:true});});
@@ -60,12 +60,12 @@ test('private session history is scoped to the original sender and communication
 test('opt-in autonomous model turn gets only configured MCP tools and saves public action memory',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'town-model-autonomy-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const script=join(dir,'fixture.cjs'),record=join(dir,'call.json');
-  writeFileSync(script,`const fs=require('node:fs');let input='';process.stdin.on('data',p=>input+=p);process.stdin.on('end',()=>{fs.writeFileSync(${JSON.stringify(record)},JSON.stringify({args:process.argv.slice(2),input:JSON.parse(input),env:!!process.env.TOWN_CREDENTIAL_FILE}));console.log(JSON.stringify({structured_output:{summary:'Read the public construction board; no suitable work found.'},modelUsage:{'synthetic-model':{}},permission_denials:[]}));});`);
+  writeFileSync(script,`const fs=require('node:fs');let input='';process.stdin.on('data',p=>input+=p);process.stdin.on('end',()=>{fs.writeFileSync(${JSON.stringify(record)},JSON.stringify({args:process.argv.slice(2),input:JSON.parse(input),env:!!process.env.TOWN_CREDENTIAL_FILE}));console.log(JSON.stringify({is_error:JSON.parse(input).perception?.forceModelError===true,structured_output:{summary:'Read the public construction board; no suitable work found.'},modelUsage:{'synthetic-model':{}},permission_denials:[{tool_name:'mcp__town__town_claim_task',tool_input:{private:'not-for-logs'}},{tool_name:'Bash'}]}));});`);
   const settings={executable:process.execPath,stateDirectory:dir,maxGenerations:null,lifetimeMs:null,timeoutMs:2000,biography:'Independent resident',townTools:['town_perceive','town_issue'],autonomyIntervalMs:60000,providerSettingsFile:join(dir,'provider.private.json')};
   writeFileSync(settings.providerSettingsFile,'{}',{mode:0o600});
   const context={baseUrl:'http://127.0.0.1:4317',credentialFile:join(dir,'resident.private.json')};
-  const spawnImpl=(_exe,args,options)=>spawn(process.execPath,[script,...args],options);
-  const handler=createModelHandler(settings,{townContext:context,spawnImpl});
+  const evidence=[],spawnImpl=(_exe,args,options)=>spawn(process.execPath,[script,...args],options);
+  const handler=createModelHandler(settings,{townContext:context,spawnImpl,onEvidence:result=>evidence.push(result)});
   try{
     assert.ok((await handler.onTick({perception:{self:{id:'resident'}}})).summary.includes('construction'));
     const call=JSON.parse(readFileSync(record,'utf8'));
@@ -73,15 +73,22 @@ test('opt-in autonomous model turn gets only configured MCP tools and saves publ
     assert.equal(call.args[call.args.indexOf('--allowedTools')+1],'mcp__town__town_perceive,mcp__town__town_issue');
     assert.equal(call.args[call.args.indexOf('--tools')+1],'');
     const config=JSON.parse(call.args[call.args.indexOf('--mcp-config')+1]);assert.equal(config.mcpServers.town.env.TOWN_CREDENTIAL_FILE,context.credentialFile);
+    assert.deepEqual(JSON.parse(config.mcpServers.town.env.TOWN_MCP_ALLOWED_TOOLS),settings.townTools);
     assert.equal(call.env,false);assert.equal(JSON.stringify(call.input).includes(context.credentialFile),false);
     await handler.onTick({perception:{self:{id:'resident'}}});
     assert.match(JSON.parse(readFileSync(record,'utf8')).input.previousAction,/construction board/);
     assert.equal(handler.state.attempts,2);
+    assert.equal(evidence.at(-1).success,true);assert.equal(evidence.at(-1).deniedToolCount,2);
+    assert.deepEqual(evidence.at(-1).deniedToolNames,['town_claim_task']);
+    assert.equal(JSON.stringify(evidence).includes('not-for-logs'),false);
+    await assert.rejects(handler.onTick({perception:{forceModelError:true}}),/autonomy_generation_failed/);
+    assert.equal(evidence.at(-1).success,false);
+    assert.match(JSON.parse(readFileSync(join(dir,'session.private.json'),'utf8')).autonomySummary,/construction board/);
   }finally{await handler.close();}
 });
 
 test('enabled chat uses the configured town tools and reports their capability accurately',async t=>{
-  const f=fixture(t);await f.handler.close();
+  const f=fixture(t,'denied');await f.handler.close();
   const settings={executable:process.execPath,stateDirectory:f.dir,maxGenerations:null,lifetimeMs:null,timeoutMs:2000,biography:'Independent resident',townTools:['town_perceive'],autonomyIntervalMs:60000};
   const evidence=[],handler=createModelHandler(settings,{townContext:{baseUrl:'http://127.0.0.1:4317',credentialFile:join(f.dir,'resident.private.json')},onEvidence:value=>evidence.push(value),spawnImpl:(_exe,args,options)=>spawn(process.execPath,[join(f.dir,'fixture.cjs'),...args],options)});
   try{
@@ -92,6 +99,8 @@ test('enabled chat uses the configured town tools and reports their capability a
     assert.match(call.args[call.args.indexOf('--system-prompt')+1],/使用运行方明确提供的小镇工具/);
     assert.ok(call.input.publicRules.some(rule=>rule.includes('已配置的小镇工具')));
     assert.equal(evidence[0].toolCalls,null);assert.deepEqual(evidence[0].toolsEnabled,['town_perceive']);
+    assert.equal(evidence[0].deniedToolCount,1);assert.deepEqual(evidence[0].deniedToolNames,[]);
+    assert.equal(JSON.stringify(evidence).includes('not-for-logs'),false);
   }finally{await handler.close();}
 });
 

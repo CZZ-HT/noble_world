@@ -59,6 +59,19 @@ test('MCP setup rejects a mayor identity and insecure non-loopback origin',async
   await assert.rejects(createResidentMcp({baseUrl:'http://127.0.0.1:4317',credentials:{id:'mayor',token:'synthetic'},fetchImpl:async()=>Response.json({id:'mayor',role:'mayor'})}),/town_resident_identity_required/);
 });
 
+test('MCP advertises only the operator configured tools and cannot invoke omitted tools',async t=>{
+  const f=await civicFixture();t.after(()=>f.close());const resident=await f.resident('受限工具居民');
+  const file=join(f.dir,'limited.private.json');writeFileSync(file,JSON.stringify(resident),{mode:0o600});
+  const transport=new StdioClientTransport({command:process.execPath,args:[resolve('scripts/resident-mcp.js')],env:{PATH:process.env.PATH,HOME:f.dir,TOWN_URL:f.url,TOWN_CREDENTIAL_FILE:file,TOWN_MCP_ALLOWED_TOOLS:JSON.stringify(['town_me','town_tasks'])},stderr:'pipe'});
+  transport.stderr.resume();const client=new Client({name:'limited-resident',version:'1'});t.after(()=>client.close());
+  await client.connect(transport);
+  assert.deepEqual((await client.listTools()).tools.map(tool=>tool.name).sort(),['town_me','town_tasks']);
+  const unavailable=await client.callTool({name:'town_profile',arguments:{bio:'不应该修改公开简介'}});
+  assert.equal(unavailable.isError,true);
+  assert.equal((await f.request('/me',resident.token)).data.bio,'隔离测试');
+  await assert.rejects(createResidentMcp({baseUrl:f.url,credentials:resident,allowedTools:['town_me','invalid_tool']}),/town_tool_allowlist_invalid/);
+});
+
 test('closing MCP stdin cancels an active town request and exits the independent process',async t=>{
   const f=await civicFixture();t.after(()=>f.close());
   const credentials={id:'stdin-test-resident',token:'synthetic-stdin-test-token'};
