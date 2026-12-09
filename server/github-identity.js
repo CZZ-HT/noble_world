@@ -12,7 +12,8 @@ export class GitHubIdentity {
     this.controller=new AbortController();this.inFlight=new Set();
     this.db.exec(`CREATE TABLE IF NOT EXISTS github_identity_challenges(id TEXT PRIMARY KEY,person TEXT NOT NULL REFERENCES people(id),nonce TEXT NOT NULL UNIQUE,expires INTEGER NOT NULL,created TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS github_resident_identity(person TEXT PRIMARY KEY REFERENCES people(id),login TEXT NOT NULL UNIQUE,github_id INTEGER NOT NULL UNIQUE,gist TEXT NOT NULL UNIQUE,bound TEXT NOT NULL);`);
-    if(!this.db.prepare('PRAGMA table_info(github_identity_challenges)').all().some(column=>column.name==='used_gist'))this.db.exec('ALTER TABLE github_identity_challenges ADD COLUMN used_gist TEXT');
+    const columns=new Set(this.db.prepare('PRAGMA table_info(github_identity_challenges)').all().map(column=>column.name));
+    for(const [name,type] of [['used_gist','TEXT'],['used_login','TEXT'],['used_github_id','INTEGER']])if(!columns.has(name))this.db.exec(`ALTER TABLE github_identity_challenges ADD COLUMN ${name} ${type}`);
   }
   current(person){
     this.world.approved(person);ensure(person.role==='resident',403,'仅居民本人可查看GitHub账户绑定');
@@ -35,7 +36,7 @@ export class GitHubIdentity {
     const challenge=this.db.prepare('SELECT * FROM github_identity_challenges WHERE id=? AND person=?').get(data.challengeId,person.id);
     if(challenge?.used_gist){
       const bound=this.current(person);
-      ensure(challenge.used_gist===data.gistId&&bound.login?.toLowerCase()===data.login.toLowerCase(),409,'身份挑战已用于其他绑定');
+      ensure(challenge.used_gist===data.gistId&&(challenge.used_login||bound.login)?.toLowerCase()===data.login.toLowerCase()&&(!challenge.used_github_id||challenge.used_github_id===bound.github_id),409,'身份挑战已用于其他绑定');
       return bound;
     }
     ensure(challenge&&challenge.expires>this.clock(),409,'身份挑战不存在或已过期');
@@ -65,7 +66,7 @@ export class GitHubIdentity {
       ensure(!this.db.prepare('SELECT 1 FROM github_resident_identity WHERE person<>? AND (github_id=? OR lower(login)=lower(?) OR gist=?)').get(person.id,gist.owner.id,gist.owner.login,data.gistId),409,'GitHub账户已绑定其他居民');
       if(!existing)this.db.prepare('INSERT INTO github_resident_identity VALUES(?,?,?,?,?)').run(person.id,gist.owner.login,gist.owner.id,data.gistId,new Date(this.clock()).toISOString());
       else this.db.prepare('UPDATE github_resident_identity SET login=?,gist=? WHERE person=?').run(gist.owner.login,data.gistId,person.id);
-      this.db.prepare('UPDATE github_identity_challenges SET used_gist=? WHERE id=? AND person=?').run(data.gistId,challenge.id,person.id);
+      this.db.prepare('UPDATE github_identity_challenges SET used_gist=?,used_login=?,used_github_id=? WHERE id=? AND person=?').run(data.gistId,data.login,gist.owner.id,challenge.id,person.id);
       this.db.prepare('DELETE FROM github_identity_challenges WHERE person=? AND expires<=? AND used_gist IS NULL').run(person.id,this.clock());
       if(!existing)this.world.log(person.id,'github.identity.bound');return this.current(person);
     });}catch(error){if(error instanceof Fault)throw error;throw new Fault(409,'GitHub账户可能已绑定到其他居民');}

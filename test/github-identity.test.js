@@ -98,18 +98,23 @@ test('pending, mayor, unrelated and unauthenticated identities cannot view or bi
 });
 
 test('a verified rename keeps the same numeric account and original binding time',async t=>{
-  let gist;
-  const f=await civicFixture({githubIdentity:{fetchImpl:async()=>Response.json(gist)}});t.after(()=>f.close());
+  let gist,originalPayload,calls=0;
+  const f=await civicFixture({githubIdentity:{fetchImpl:async()=>{calls++;return Response.json(gist);}}});t.after(()=>f.close());
   const resident=await f.resident('改名居民');
   async function prove(login,githubId,gistId){
     const challenge=await f.request('/github-identity/challenge',resident.token,{});assert.equal(challenge.status,200);
     gist={id:gistId,public:true,owner:{login,id:githubId},files:{'noble-world-identity.txt':{content:challenge.data.nonce}}};
-    return f.request('/github-identity/verify',resident.token,{challengeId:challenge.data.id,login,gistId});
+    const payload={challengeId:challenge.data.id,login,gistId};
+    if(!originalPayload)originalPayload=payload;
+    return f.request('/github-identity/verify',resident.token,payload);
   }
   const original=await prove('old-name',912,'1'.repeat(32));assert.equal(original.status,200);
   const renamed=await prove('new-name',912,'2'.repeat(32));assert.equal(renamed.status,200);
   assert.equal(renamed.data.login,'new-name');assert.equal(renamed.data.github_id,912);
   assert.equal(renamed.data.boundAt,original.data.boundAt);
+  const callsBeforeReplay=calls;
+  const replay=await f.request('/github-identity/verify',resident.token,originalPayload);
+  assert.equal(replay.status,200);assert.equal(replay.data.login,'new-name');assert.equal(calls,callsBeforeReplay);
   assert.equal((await prove('different-account',913,'3'.repeat(32))).status,409);
   assert.equal((await f.request('/github-identity',resident.token)).data.login,'new-name');
 });
