@@ -21,6 +21,15 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
   let connector,body=null,stopped=false,busy=false,readyUntil=0,streamOpen=false,tickTimer,tickRunning=Promise.resolve(),terminalError=null,leaving=null;
   let contactTimer,contactRunning=Promise.resolve();
   let streamSignal=controller.signal;
+  const runtimeContext=()=>{
+    const decision=decisions.get(`autonomy:${id}`);
+    return {
+      observedAt:new Date().toISOString(),messageSource:'authenticated-town-delivery',
+      connection:streamOpen?'connected':'disconnected',leaseRenewedBy:'resident-runtime',heartbeatMs,
+      autonomy:typeof handler.onTick!=='function'?'disabled':['autonomy-handling','autonomy-uncertain'].includes(decision?.kind)?'paused-uncertain':'enabled',
+      lifetime:'until-runtime-stop-or-health-failure'
+    };
+  };
   const state=value=>onState({layer:'resident-agent',state:value,synthetic,modelInvoked:synthetic?false:null});
   const request=async(path,method='GET',data,signal=controller.signal,headers={})=>{
     const response=await fetchImpl(new URL(`/api${path}`,base),{method,headers:{Authorization:`Bearer ${token}`,...(data===undefined?{}:{'Content-Type':'application/json'}),...headers},...(data===undefined?{}:{body:JSON.stringify(data)}),signal:AbortSignal.any([signal,AbortSignal.timeout(requestTimeoutMs)]),redirect:'error',cache:'no-store'});
@@ -202,7 +211,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
               body=await request('/body/heartbeat','POST',{clientId,runtimeState:'processing'},signal);
               const perception=await request('/perception','GET',undefined,signal);
               decisions.save(message.id,event.seq,'handling');
-              const result=await bounded(inner=>handler.onMessage(message,{event,signal:inner,perception,timeoutMs:handlerTimeoutMs}),signal,handlerTimeoutMs);
+              const result=await bounded(inner=>handler.onMessage(message,{event,signal:inner,perception,runtime:runtimeContext(),timeoutMs:handlerTimeoutMs}),signal,handlerTimeoutMs);
               if(signal.aborted||stopped)throw failure('handler_cancelled',true);
               if(result===null){decisions.save(message.id,event.seq,'no-reply');return;}
               if(!result||typeof result.content!=='string'||!result.content.trim()||result.content.length>4000)throw failure('invalid_handler_result',true);

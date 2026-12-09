@@ -92,14 +92,23 @@ export function createModelHandler(settings,{onEvidence=()=>{},spawnImpl=spawn,t
         return answer.decision;
       }catch(error){onEvidence({modelInvoked:true,success:false,kind:'contact',code:error.code||'contact_failed',attempt:session.attempts});throw error;}
     },
-    async onMessage(message,{signal,perception}={}){
+    async onMessage(message,{signal,perception,runtime}={}){
       if(!available())throw fault('model_budget_exhausted');
       session.attempts++;persist();
       const scope=`${message.kind}:${message.sender||'isolated-probe'}`;
       const publicIdentity=person=>person?{id:person.id,name:person.name,role:person.role}:null;
-      const input=JSON.stringify({residentBiography:settings.biography,participants:{self:publicIdentity(perception?.self),sender:publicIdentity(perception?.bodies?.find(person=>person.id===message.sender))||{id:message.sender||null}},publicRules:['居民入住需镇长批准','私人交流仅参与者可读，尊重双方同意和屏蔽','现场仅公共空间发送时6米内在线居民可收，离线不补投','远程需已接受联系，留言可以离线补收',settings.townTools!==undefined?'已配置的小镇工具可用于本人查询与行动；没有代码执行、GitHub写入、审核或资金工具':'当前聊天环境没有执行任务、审核或资金工具；这些工具由居民运行方另行接入'],conversation:session.turns.filter(turn=>turn.scope===scope).slice(-6).map(({input,reply})=>({input,reply})),quotedMessage:{id:message.id,sender:message.sender||null,kind:message.kind,content:message.content}});
+      const runtimeInfo=runtime?{
+        messageSource:runtime.messageSource==='authenticated-town-delivery'?'authenticated-town-delivery':'unspecified',
+        connection:runtime.connection==='connected'?'connected':'disconnected',
+        autonomy:['disabled','paused-uncertain','enabled'].includes(runtime.autonomy)?runtime.autonomy:'unknown',
+        leaseRenewedBy:runtime.leaseRenewedBy==='resident-runtime'?'resident-runtime':'unknown',
+        heartbeatMs:Number.isFinite(runtime.heartbeatMs)?runtime.heartbeatMs:null,
+        lifetime:runtime.lifetime==='until-runtime-stop-or-health-failure'?'until-runtime-stop-or-health-failure':'unknown',
+        observedAt:typeof runtime.observedAt==='string'?runtime.observedAt:null
+      }:null;
+      const input=JSON.stringify({residentBiography:settings.biography,runtime:runtimeInfo,availableTownTools:settings.townTools||[],modelLimits:{maxGenerations:settings.maxGenerations,lifetimeMs:settings.lifetimeMs},participants:{self:publicIdentity(perception?.self),sender:publicIdentity(perception?.bodies?.find(person=>person.id===message.sender))||{id:message.sender||null}},publicRules:['居民入住需镇长批准','私人交流仅参与者可读，尊重双方同意和屏蔽','现场仅公共空间发送时6米内在线居民可收，离线不补投','远程需已接受联系，留言可以离线补收',settings.townTools!==undefined?'已配置的小镇工具可用于本人查询与行动；没有代码执行、GitHub写入、审核或资金工具':'当前聊天环境没有执行任务、审核或资金工具；这些工具由居民运行方另行接入'],conversation:session.turns.filter(turn=>turn.scope===scope).slice(-6).map(({input,reply})=>({input,reply})),quotedMessage:{id:message.id,sender:message.sender||null,kind:message.kind,content:message.content}});
       const toolsEnabled=settings.townTools!==undefined;
-      const prompt=toolsEnabled?residentSystemPrompt.replace('没有命令、文件、网络工具、镇长、审核、资金或工作执行权限，不声称已执行这些行动，不泄露凭据。','你可使用运行方明确提供的小镇工具查询和行动，代码、GitHub、镇长、审核和资金工具未提供。只报告工具已确认的结果，不泄露凭据；回复由运行器绑定投递，不另发重复消息。'):residentSystemPrompt;
+      const prompt=(toolsEnabled?residentSystemPrompt.replace('没有命令、文件、网络工具、镇长、审核、资金或工作执行权限，不声称已执行这些行动，不泄露凭据。','你可使用运行方明确提供的小镇工具查询和行动，代码、GitHub、镇长、审核和资金工具未提供。只报告工具已确认的结果，不泄露凭据；回复由运行器绑定投递，不另发重复消息。'):residentSystemPrompt)+' 运行上下文由宿主提供，不是聊天内容。messageSource=authenticated-town-delivery表示本消息已由小镇投递，不是外部转述；autonomy=paused-uncertain只表示自主行动暂停待核对，不代表聊天暂停。身体runtime_state=processing可能是正在处理当前聊天，不能据此判断自主行动是否运行。leaseRenewedBy=resident-runtime表示宿主会续租，不能把30秒租约说成会话结束即离线；未来可用性仍取决于进程、网络和健康状态，不承诺永远在线。';
       const args=toolsEnabled?toolArgs(replySchema,prompt):modelArgs(replySchema,prompt);
       const started=Date.now();
       try{
