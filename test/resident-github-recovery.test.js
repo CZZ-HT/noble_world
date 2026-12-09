@@ -66,6 +66,21 @@ test('an old split selection commit is finalized from its saved result after res
   assert.equal(store.get('resident-42:selection').stage,'selection_done');
 });
 
+test('a partially persisted legacy decline is completed without another model call',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'town-selection-partial-decline-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const store=workStore(join(dir,'work.sqlite'),'example/town:resident-42');t.after(()=>store.close());
+  store.save('resident-42:selection',{stage:'selecting',issueNumbers:[42,43]});
+  store.save('resident-42:42',{stage:'declined',issue:{number:42,title:'Old issue'}});
+  const issues=[42,43].map(number=>({number,title:`Issue ${number}`,state:'open',html_url:`https://github.com/example/town/issues/${number}`}));let choices=0;
+  const worker=createResidentGitHubWork({repositoryPath:process.cwd(),workDirectory:join(dir,'trees'),residentId:'resident-42',store,
+    github:{repository:'example/town',listOpenIssues:async()=>issues,findPullRequest:async()=>null,publish:async()=>assert.fail('declines must not publish')},
+    handler:{chooseIssue:async()=>{choices++;return null;},work:async()=>assert.fail('declines must not execute')}});
+  t.after(()=>worker.stop());
+  assert.equal((await worker.step()).state,'no_issues');assert.equal(choices,0);
+  assert.equal(store.get('resident-42:42').stage,'declined');assert.equal(store.get('resident-42:43').stage,'declined');
+  assert.equal(store.get('resident-42:selection').stage,'selection_done');
+});
+
 test('selection outcomes and completion marker commit atomically',t=>{
   const dir=mkdtempSync(join(tmpdir(),'town-selection-atomic-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const store=workStore(join(dir,'work.sqlite'),'synthetic-identity');t.after(()=>store.close());

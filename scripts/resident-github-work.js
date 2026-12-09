@@ -36,7 +36,13 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
       const selectionKey=`${residentId}:selection`,selection=store.get(selectionKey);
       if(selection?.stage==='selecting'&&Array.isArray(selection.issueNumbers)){
         const decisions=selection.issueNumbers.map(number=>store.get(`${residentId}:${number}`));
-        if(decisions.some(saved=>['selected','prepared','working','uncertain','submitted'].includes(saved?.stage))||decisions.length&&decisions.every(saved=>saved?.stage==='declined'))store.save(selectionKey,{stage:'selection_done'});
+        if(decisions.some(saved=>['selected','prepared','working','uncertain','submitted'].includes(saved?.stage))||decisions.some(saved=>saved?.stage==='declined')){
+          if(decisions.some(saved=>saved?.stage==='declined')){
+            const outcomes=selection.issueNumbers.filter((_,index)=>!decisions[index]).map(number=>[`${residentId}:${number}`,{stage:'declined',issue:{number}}]);
+            if(typeof store.saveMany==='function')store.saveMany(outcomes);else for(const [key,value] of outcomes)store.save(key,value);
+          }
+          store.save(selectionKey,{stage:'selection_done'});
+        }
       }
       if(typeof store.entries==='function'&&typeof github.reconcilePullRequest==='function'){
         for(const [key,saved] of store.entries()){
