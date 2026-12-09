@@ -16,6 +16,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Restore target branch ref for Git evidence tests
+        if: github.event_name == 'pull_request'
+        run: git branch main origin/main
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

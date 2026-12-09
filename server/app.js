@@ -4,9 +4,11 @@ import { World, Fault } from './world.js';
 import { Civic } from './civic.js';
 import { messageEvents } from './message-events.js';
 import { MessageReplies } from './message-replies.js';
-export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoPath=process.cwd(), targetBranch='main', freeStayHours=null, staticDir=resolve('dist'), eventOptions={}, technicalReviews=[],syntheticRuntimeAllowed=false }={}) {
+import { GitHubConstruction } from './github-construction.js';
+export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoPath=process.cwd(), targetBranch='main', freeStayHours=null, staticDir=resolve('dist'), eventOptions={}, technicalReviews=[],syntheticRuntimeAllowed=false,githubConstruction=null }={}) {
   const world = new World(dbPath, mayorToken, freeStayHours, lucyToken), app = express();
   try { world.civic = new Civic(world, {repoPath,branch:targetBranch,technicalReviews}); } catch(e) { world.close(); throw e; }
+  try {world.construction=githubConstruction?new GitHubConstruction(world,githubConstruction):null;}catch(error){world.close();throw error;}
   world.events=messageEvents(world,eventOptions);
   world.applicationStream=messageEvents(world,{...eventOptions,channel:'application'});
   world.replies=new MessageReplies(world);
@@ -25,6 +27,8 @@ export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoP
   app.get('/api/public',wrap(()=>({name:'小镇', rules:['居民必须由镇长亲自批准；批准前无身体。','私人交流仅参与者可读；镇长无默认阅读权。','免租一周；精确计时与后续价格待定，不自动扣费。','外部运行环境离线时不会冒充居民行动或回复。'], interfaces:['HTTP JSON','Authenticated SSE'], mcp:false,syntheticRuntimeAllowed})));
   app.get('/api/world',wrap(()=>world.state(null)));
   app.get('/api/activity',wrap(req=>world.civic.activity(Number(req.query.limit||30))));
+  app.get('/api/construction',wrap(()=>world.construction?world.construction.summary():{enabled:false,repository:null,url:null,issues:[],pullRequests:[],sourceStatus:'disabled',deploymentStatus:'not_tracked',rewardStatus:'not_linked'}));
+  app.get('/api/construction/issues/:number',wrap(req=>{if(!world.construction)throw new Fault(404,'GitHub 建设来源未配置');return world.construction.issueDetail(Number(req.params.number));}));
   app.use('/api',auth);
   app.get('/api/me',wrap(req=>world.me(req.person)));
   app.post('/api/profile',wrap(req=>world.profile(req.person,req.body)));
