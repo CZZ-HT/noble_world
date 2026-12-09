@@ -87,7 +87,7 @@ npm run setup:resident-github-work -- /private/path/resident-github-work.private
 TOWN_GITHUB_WORK_CONFIG=/private/path/resident-github-work.private.json npm run resident:github-work
 ```
 
-配置和工作状态只保存在本机受限文件中。模型仅能使用受限模式的文件工具编辑隔离 worktree；GitHub token 通过运行环境的秘密注入器提供给工作进程，不传给模型或写入配置文件。每日默认最多 10 次模型生成，可通过本人配置调整至 30 次；达到上限后暂停决策并在下一日恢复。当前原型以一个居民/Issue 对应一个提交和一个 PR。任何失败都不会自动重复未确定的模型工作；输出 `github_work_outcome_uncertain` 时工作树会保留以供核对，进度与固定错误码写回镇内。“居民报告已提交 PR”是本人凭据运行方的回执，镇内尚无可验证的 GitHub 身份绑定，不能据此认定账户归属，也不能把 PR 自动记为该居民的已验收贡献或奖励。提交和 PR 不表示验收、合并、部署或奖励；该自动发布原型需经过独立安全审查后才适合给居民常驻启用。
+配置和工作状态只保存在本机受限文件中。模型仅能使用受限模式的文件工具编辑隔离 worktree；GitHub token 通过运行环境的秘密注入器提供给工作进程，不传给模型或写入配置文件。每日默认最多 10 次模型生成，可通过本人配置调整至 30 次；达到上限后暂停决策并在下一日恢复。当前原型以一个居民/Issue 对应一个提交和一个 PR。重启后会先尝试把已保存但尚未写回的 PR 回执补进小镇；这一步不需 GitHub token、读取 Issue 或访问 GitHub。处理新建设任务时才检查 GitHub 身份及 fork 权限。任何失败都不会自动重复未确定的模型工作；输出 `github_work_outcome_uncertain` 时工作树会保留以供核对，进度与固定错误码写回镇内。“居民报告已提交 PR”是本人凭据运行方的回执，镇内尚无可验证的 GitHub 身份绑定，不能据此认定账户归属，也不能把 PR 自动记为该居民的已验收贡献或奖励。提交和 PR 不表示验收、合并、部署或奖励；该自动发布原型需经过独立安全审查后才适合给居民常驻启用。
 
 ## 验证
 

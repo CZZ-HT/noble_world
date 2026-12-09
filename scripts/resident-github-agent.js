@@ -22,19 +22,17 @@ export async function startResidentGitHubAgent(configPath=process.env.TOWN_GITHU
   const credentials=readPrivate(config.townCredentialFile);
   if(credentials.id!==config.residentId)throw Error('town_identity_mismatch');
   const town=createGitHubTownClient({baseUrl:config.townUrl||'http://127.0.0.1:4317',credentials,repository:config.repository});
-  await town.openIssues();
-  const token=process.env.GITHUB_TOKEN;if(!token||token.length<20)throw Error('github_secret_required');
-  const github=createGitHubRestClient({repository:config.repository,headRepository:config.headRepository,token});
-  const identity=await github.verifyAccess(config.expectedLogin);console.log(JSON.stringify({state:'github_identity_verified',login:identity.login,headRepository:identity.headRepository,permission:identity.permission}));
   let store,lock,worker;const controller=new AbortController();
   const stop=()=>{controller.abort();worker?.stop();};process.once('SIGINT',stop);process.once('SIGTERM',stop);
   try{
     store=workStore(config.stateFile,`${config.repository}:${config.headRepository}:${config.expectedLogin}:${config.residentId}`);
     const lockPath=`${config.stateFile}.lock.sqlite`;try{const stat=lstatSync(lockPath);if(!stat.isFile()||(stat.mode&0o077))throw Error('protected_lock_required');}catch(error){if(error.code!=='ENOENT')throw error;}
     lock=new DatabaseSync(lockPath);chmodSync(lockPath,0o600);lock.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
-    const selectionDirectory=resolve(workDirectory,'selection');mkdirSync(selectionDirectory,{mode:0o700});
+    const selectionDirectory=resolve(workDirectory,'selection');mkdirSync(selectionDirectory,{recursive:true,mode:0o700});
     const handler=createResidentGitHubHandler({executable:config.modelExecutable,selectionDirectory,biography:config.biography||'',timeoutMs:config.timeoutMs||90000});
-    worker=createResidentGitHubWork({repositoryPath:config.repositoryPath,baseBranch:config.baseBranch||'main',workDirectory,residentId:config.residentId,github,handler,store,town,dailyGenerationLimit:config.dailyGenerationLimit||10,onState:state=>console.log(JSON.stringify(state))});
+    const github=createGitHubRestClient({repository:config.repository,headRepository:config.headRepository,token:process.env.GITHUB_TOKEN});
+    const beforeWork=async()=>{const identity=await github.verifyAccess(config.expectedLogin);console.log(JSON.stringify({state:'github_identity_verified',...identity}));};
+    worker=createResidentGitHubWork({repositoryPath:config.repositoryPath,baseBranch:config.baseBranch||'main',workDirectory,residentId:config.residentId,github,handler,store,town,beforeWork,dailyGenerationLimit:config.dailyGenerationLimit||10,onState:state=>console.log(JSON.stringify(state))});
     while(!controller.signal.aborted){
       try{await worker.step();}catch(error){console.log(JSON.stringify({state:'error',code:/^[a-z0-9_]+$/.test(error.code||'')?error.code:'github_work_failed'}));}
       if(!controller.signal.aborted)await delay(config.intervalMs,undefined,{signal:controller.signal}).catch(error=>{if(!controller.signal.aborted)throw error;});

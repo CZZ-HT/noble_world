@@ -15,7 +15,7 @@ for(const scenario of ['closed_issue','advanced_upstream']){
     store.save(key,{stage:'submitted',townReported:false,issue:{number:42,title:'Public clock'},pullRequest:{number:31,url:'https://github.com/example/town/pull/31'}});
     store.close();store=workStore(path,identity);t.after(()=>store.close());
     const unexpected=async()=>assert.fail(`receipt recovery must not depend on ${scenario}`);
-    const github={repository:'example/town',listOpenIssues:unexpected,getBaseCommit:unexpected,findPullRequest:unexpected,publish:unexpected};
+    const github={repository:'example/town',verifyAccess:unexpected,listOpenIssues:unexpected,getBaseCommit:unexpected,findPullRequest:unexpected,publish:unexpected};
     let failReceipt=true;const receipts=[];
     const town={openIssues:unexpected,reportWork:async event=>{receipts.push(event);if(failReceipt)throw Error('town unavailable');}};
     const runtime=createResidentGitHubWork({repositoryPath:process.cwd(),workDirectory:join(dir,'trees'),residentId:'resident-42',github,town,store,handler:{chooseIssue:unexpected,work:unexpected}});
@@ -28,6 +28,11 @@ for(const scenario of ['closed_issue','advanced_upstream']){
     assert.deepEqual(receipts,[{repository:'example/town',issue:42,state:'submitted',pullNumber:31,pullUrl:'https://github.com/example/town/pull/31'},{repository:'example/town',issue:42,state:'submitted',pullNumber:31,pullUrl:'https://github.com/example/town/pull/31'}]);
   });
 }
+
+test('offline recovery client can record an outstanding town receipt without a GitHub token',async()=>{
+  const client=createGitHubRestClient({repository:'example/town',headRepository:'resident/town'});
+  await assert.rejects(client.verifyAccess('resident'),/github_credentials_required/);
+});
 
 function candidateFixture({state='open',merged=false,author='fork',tree='candidate-tree',parent='base-sha',head='candidate-sha',losePost=false,baseBranch='main'}={}){
   const branch='resident/opaque/issue-42',calls=[];

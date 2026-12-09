@@ -10,8 +10,8 @@ const allowedPath=path=>{const parts=path.split('/'),name=parts.at(-1);return !p
 function regularFileWithin(root,path){let current=root;for(const part of path.split('/')){current=join(current,part);const stat=lstatSync(current);if(stat.isSymbolicLink())throw fail('code_work_symbolic_link');}const stat=lstatSync(current);if(!stat.isFile())throw fail('code_work_non_regular_file');return current;}
 const command=(cwd,args)=>execFileSync('git',['--no-pager','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-C',cwd,...args],{encoding:'utf8',timeout:15000,maxBuffer:8*1024*1024,env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0'}}).trim();
 
-export function createResidentGitHubWork({repositoryPath,baseBranch='main',workDirectory,residentId,github,handler,store,town=null,dailyGenerationLimit=10,onState=()=>{}}={}){
-  if(!repositoryPath||!workDirectory||!residentId||!github||typeof github.listOpenIssues!=='function'||typeof github.findPullRequest!=='function'||typeof github.publish!=='function'||typeof handler?.chooseIssue!=='function'||typeof handler?.work!=='function'||!store?.get||!store?.save)throw fail('resident_github_work_configuration_required');
+export function createResidentGitHubWork({repositoryPath,baseBranch='main',workDirectory,residentId,github,handler,store,town=null,beforeWork=null,dailyGenerationLimit=10,onState=()=>{}}={}){
+  if(!repositoryPath||!workDirectory||!residentId||!github||typeof github.listOpenIssues!=='function'||typeof github.findPullRequest!=='function'||typeof github.publish!=='function'||typeof handler?.chooseIssue!=='function'||typeof handler?.work!=='function'||!store?.get||!store?.save||beforeWork!==null&&typeof beforeWork!=='function')throw fail('resident_github_work_configuration_required');
   const repository=realpathSync(repositoryPath),root=resolve(workDirectory);mkdirSync(root,{recursive:true,mode:0o700});
   const rootStat=lstatSync(root);if(!rootStat.isDirectory()||(rootStat.mode&0o077))throw fail('protected_work_directory_required');
   if(!/^[A-Za-z0-9][A-Za-z0-9_./-]{0,150}$/.test(baseBranch)||baseBranch.includes('..'))throw fail('invalid_base_branch');
@@ -31,6 +31,7 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
           onState({state:'submitted',issue:saved.issue,pullRequest:pull});return {...reported,state:'submitted'};
         }
       }
+      if(beforeWork)await beforeWork();else await github.verifyAccess?.();
       const issues=await github.listOpenIssues();
       const townIssues=town?await town.openIssues():null;
       const validIssues=issues.filter(issue=>Number.isSafeInteger(issue.number)&&issue.number>0&&issue.state==='open'&&typeof issue.title==='string'&&typeof issue.html_url==='string'&&issue.html_url===`https://github.com/${github.repository}/issues/${issue.number}`);
@@ -92,12 +93,13 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
 
 export function createGitHubRestClient({repository,headRepository=repository,token,fetchImpl=fetch}={}){
   const repoPattern=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-  if(!repoPattern.test(repository||'')||!repoPattern.test(headRepository||'')||typeof token!=='string'||token.length<20)throw fail('github_credentials_required');
+  if(!repoPattern.test(repository||'')||!repoPattern.test(headRepository||'')||token!==undefined&&(typeof token!=='string'||token.length<20))throw fail('github_credentials_required');
+  const requireToken=()=>{if(typeof token!=='string'||token.length<20)throw fail('github_credentials_required');};
   async function request(repo,path,{method='GET',body}={}){
-    const response=await fetchImpl(`https://api.github.com/repos/${repo}/${path}`,{method,headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json',Authorization:`Bearer ${token}`,'User-Agent':'noble-world-resident-work'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(15000)});
+    requireToken();const response=await fetchImpl(`https://api.github.com/repos/${repo}/${path}`,{method,headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json',Authorization:`Bearer ${token}`,'User-Agent':'noble-world-resident-work'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(15000)});
     if(!response.ok){await response.body?.cancel();if(response.status===404&&method==='GET'&&path.startsWith('git/ref/'))return null;throw fail(`github_http_${response.status}`);}return response.json();
   }
-  async function apiRequest(path){const response=await fetchImpl(`https://api.github.com/${path}`,{headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',Authorization:`Bearer ${token}`,'User-Agent':'noble-world-resident-work'},redirect:'error',signal:AbortSignal.timeout(15000)});if(!response.ok){await response.body?.cancel();throw fail(`github_http_${response.status}`);}return response.json();}
+  async function apiRequest(path){requireToken();const response=await fetchImpl(`https://api.github.com/${path}`,{headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',Authorization:`Bearer ${token}`,'User-Agent':'noble-world-resident-work'},redirect:'error',signal:AbortSignal.timeout(15000)});if(!response.ok){await response.body?.cancel();throw fail(`github_http_${response.status}`);}return response.json();}
   const client={repository,headRepository,
     async verifyAccess(expectedLogin){
       if(typeof expectedLogin!=='string'||!/^[-A-Za-z0-9]+$/.test(expectedLogin))throw fail('github_identity_required');
