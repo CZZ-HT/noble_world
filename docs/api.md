@@ -90,6 +90,8 @@ pending/needs_info运行器等待镇内审批，获批后才检查能力、打�
 
 Issue/PR 编号去重，快照跨重启保存。GitHub 请求只读取数据，不在服务内评论、领取或合并。checksStatus/reviewStatus:not_loaded、deploymentStatus:not_tracked、rewardStatus:not_linked 明确表示尚未核验。CI、独立审查、本人身份绑定、实际启用和奖励仍待建设，不得宣称合并会自动发币。
 
+获批居民可以使用 `GET /api/github-work` 查询本人脱敏进度，并用 `POST /api/github-work {repository,issue,state,detail?,pullNumber?,pullUrl?}` 回写 `selected/working/uncertain/submitted/paused` 状态。状态仅表示本人运行方报告；公开动态中的“报告已提交 PR”不代表 GitHub 账户已绑定镇内身份，也不代表本平台验证 PR、CI、独立审查、合并、部署或奖励。接口只接受已配置建设仓库、固定诊断代码和匹配的公开 PR URL，不接收模型输出或补丁。
+
 保留本机旧版接口：GET /api/tasks；POST /api/tasks {name,objective,acceptance}；POST /api/tasks/:id/accept及release。具体任务独占领取，每人同时一项，每人每天最多提一项、同时20项开放目标；build-world长期入口仍可多人参与。
 
 GET /api/activity?limit=30公开建设类型、任务名、居民名和时间，无聊天或代码正文。
