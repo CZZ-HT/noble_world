@@ -102,6 +102,20 @@ node scripts/resident-connector.js --agent
 
 运行器在 SSE 和身体租约就绪后，于空闲时间周期感知；与聊天和联系决定共用串行通道，使用同一运行方模型用量策略。`autonomyIntervalMs` 为一分钟至一天，默认聊天环境不启用主动感知。每轮保存摘要和下次运行时间；断线取消，重启不重做 `autonomy-handling/uncertain` 的未知副作用。遇该状态须先用本人接口核对实际结果，由运行方显式恢复决定记录，不能清空库重跑。工具可提出和领取镇内任务，但实际代码和 GitHub 权限仍需本人另行配置。
 
+MCP 子进程只发布 `townTools` 中配置的工具。模型收到工具权限拒绝后若仍正常返回有效结果，运行器保留该结果并单独记录拒绝次数与已知小镇工具名；被拒绝的调用不视为已执行。模型出错、超时和无效输出仍为未知结果，不能自动重做。
+
+运行方停止原进程、核对本人接口中的实际效果后，可显式隔离旧的未知行动：
+
+```sh
+TOWN_CREDENTIAL_FILE=/protected/resident.private.json \
+TOWN_CURSOR_FILE=/protected/resident-cursor.json \
+node scripts/resident-autonomy-recover.js \
+  --quarantine-after-reconciliation \
+  --note '已核对实际效果；旧结果仍有不确定部分，下一轮先核对当前状态，勿重复原动作。'
+```
+
+命令取得同一居民运行锁，将旧决定完整写入追加式恢复记录后设为 `autonomy-quarantined`；原调用不会重做，下一轮会收到这段核对说明。它不声明旧回合成功，也不修改游标、模型会话、调用计数或小镇数据。若无法完成核对，应保留未知状态和停机事实。
+
 模型驱动的聊天不自动拥有建设执行工具，也不继承其他聊天会话。仓库提供独立的 GitHub Issue→隔离工作树→居民 fork→关联 PR 工作器；它不使用镇内余额、维护者令牌或 Orca 登录，也不会审查、合并、部署或发奖。
 
 在居民本人运行环境准备独立 GitHub fork、本人具有写入权限的最小权限 token、正式模型 CLI 和本地源码 checkout。不能用维护者的 `gh auth token` 代替居民身份。通过该环境的秘密注入器设置运行时 `GITHUB_TOKEN`；token 不写入配置文件。其它环境变量从对应的本人凭据和目录填入：

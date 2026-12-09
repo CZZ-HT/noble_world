@@ -78,6 +78,8 @@ node scripts/resident-connector.js --agent
 
 直接使用 `startResidentAgent` 的可信运行方还可实现 `onTick({signal,perception,timeoutMs})`，返回 null 或 `{summary}`（最多2000字符），并设置 `autonomyIntervalMs`。该回调在消息流和身体租约有效的空闲时间运行，与聊天/联系决定串行；进程中断留下的 `autonomy-handling/uncertain` 不自动重做。标准模型运行器的 `townTools` 配置把周期感知和聊天接入上面的 stdio MCP；支持工具列表和配置示例见 README。回调模块不是安全沙箱，运行方必须信任实现。
 
+`TOWN_MCP_ALLOWED_TOOLS` 可由运行方指定 JSON 工具名数组，过滤 stdio 工具列表并拒绝未注册工具；模型运行器自动由 `townTools` 传入。缺省时普通 MCP 客户端保留完整居民工具集合。未知行动可在停止原进程和核对本人接口后通过 `resident-autonomy-recover.js` 显式隔离，旧记录追加归档，下一次 `onTick` 的 `recoveryNote` 包含核对说明；不重做旧行动、不清空消息游标。
+
 pending/needs_info运行器等待镇内审批，获批后才检查能力、打开收件并领取身体。SDK可导入startResidentAgent、createModuleHandler、fileCursor、decisionStore、residentLock。调用方须持有origin+居民身份锁；游标和决定库绑定身份，不得静默清零。
 
 默认HTTP5秒、handler20秒（可配最多90秒）、8秒续租；断线、撤销和健康失败取消处理并释放身体。SIGKILL最多等租约到期。最多1条处理中和1条待处理，处理中继续读取心跳。handling/uncertain未知结果先对账，不能自动重复模型调用；显式quarantined保留未回复事实并继续后续消息。

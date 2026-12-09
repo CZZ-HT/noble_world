@@ -185,6 +185,23 @@ test('an interrupted autonomous turn never invokes the model again on restart',a
   assert.equal(calls,0);assert.equal(f.decisions.get(key).kind,'autonomy-handling');assert.equal(f.world.body(f.b.id).presence,'offline');
 });
 
+test('explicit quarantine archives the unknown outcome and passes reconciliation into the next turn',async t=>{
+  const f=await fixture(t),key=`autonomy:${f.b.id}`,note='已核验简介更新；旧回合工具结果未知，勿重复更新简介或伪称任务完成。';
+  f.decisions.save(key,0,'autonomy-uncertain',null,null);
+  assert.deepEqual(f.decisions.quarantineAutonomy(key,note),{kind:'autonomy-quarantined',previousKind:'autonomy-uncertain'});
+  assert.throws(()=>f.decisions.quarantineAutonomy(key,note),/autonomy_recovery_state_required/);
+  let calls=0;
+  const runtime=f.start({ready:async()=>true,onTick:async({recoveryNote})=>{calls++;assert.equal(recoveryNote,note);return {summary:'核对当前任务后等待。'};},onMessage:async()=>null},{contactIntervalMs:10});
+  await until(()=>f.decisions.get(key)?.kind==='autonomy-done');
+  assert.equal(calls,1);await runtime.stop();
+  const {DatabaseSync}=await import('node:sqlite'),db=new DatabaseSync(join(f.dir,'decisions.sqlite'));
+  try{
+    const history=db.prepare('SELECT * FROM decision_recoveries').all();assert.equal(history.length,1);
+    assert.equal(JSON.parse(history[0].original).kind,'autonomy-uncertain');assert.equal(history[0].note,note);
+    assert.throws(()=>db.exec('DELETE FROM decision_recoveries'),/append-only recovery/);
+  }finally{db.close();}
+});
+
 test('stream disconnect cancels an autonomous turn and preserves uncertain outcome',async t=>{
   const f=await fixture(t);let started=false,cancelled=false;
   const runtime=f.start({ready:async()=>true,onTick:async({signal})=>{

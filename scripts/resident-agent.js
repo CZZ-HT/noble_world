@@ -120,7 +120,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
           const perception=await request('/perception','GET',undefined,streamSignal);
           if(stopped||!streamOpen||streamSignal.aborted)return;
           decisions.save(key,0,'autonomy-handling');
-          const result=await bounded(signal=>handler.onTick({signal,perception,timeoutMs:handlerTimeoutMs}),streamSignal,handlerTimeoutMs);
+          const result=await bounded(signal=>handler.onTick({signal,perception,recoveryNote:previous?.kind==='autonomy-quarantined'?previous.content:null,timeoutMs:handlerTimeoutMs}),streamSignal,handlerTimeoutMs);
           if(stopped||!streamOpen||controller.signal.aborted||streamSignal.aborted)throw failure('autonomy_cancelled',true);
           if(result!==null&&(!result||typeof result.summary!=='string'||result.summary.length>2000))throw failure('invalid_autonomy_result',true);
           decisions.save(key,0,'autonomy-done',result?.summary||null,String(Date.now()+autonomyIntervalMs));state('autonomy_completed');
