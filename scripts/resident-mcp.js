@@ -4,8 +4,10 @@ import { z } from 'zod';
 import { lstatSync,readFileSync,realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { openActionJournal } from './resident-action-journal.js';
 
-export async function createResidentMcp({baseUrl,credentials,allowedTools=null,fetchImpl=fetch}={}){
+export async function createResidentMcp({baseUrl,credentials,allowedTools=null,fetchImpl=fetch,actionJournal=null,actionRun=null}={}){
+  if(actionJournal&&(!actionRun||typeof actionRun!=='string'))throw Error('action_run_required');
   if(allowedTools!==null&&(!Array.isArray(allowedTools)||!allowedTools.length||allowedTools.some(name=>typeof name!=='string')||new Set(allowedTools).size!==allowedTools.length))throw Error('town_tool_allowlist_invalid');
   const base=new URL(baseUrl);
   if(base.username||base.password||base.pathname!=='/'||base.search||base.hash||!(base.protocol==='https:'||base.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(base.hostname)))throw Error('town_secure_origin_required');
@@ -28,7 +30,11 @@ export async function createResidentMcp({baseUrl,credentials,allowedTools=null,f
     knownTools.add(name);
     if(allowedTools!==null&&!allowedTools.includes(name))return;
     server.registerTool(name,{description,inputSchema,annotations:{readOnlyHint,destructiveHint:false,idempotentHint:readOnlyHint,openWorldHint:false}},async(args,extra)=>{
-    try{return {content:[{type:'text',text:JSON.stringify(await fn(args,extra.signal))}]};}
+    try{
+      const execute=()=>fn(args,extra.signal);
+      const result=actionJournal&&!readOnlyHint?await actionJournal.track(actionRun,name,args,execute):await execute();
+      return {content:[{type:'text',text:JSON.stringify(result)}]};
+    }
     catch(error){return {isError:true,content:[{type:'text',text:/^town_http_\d{3}$/.test(error.message)?error.message:'town_tool_failed'}]};}
     });
   };
@@ -69,7 +75,13 @@ export async function startResidentMcp(){
   const credentials=JSON.parse(readFileSync(path,'utf8'));
   const allowedTools=process.env.TOWN_MCP_ALLOWED_TOOLS===undefined?null:JSON.parse(process.env.TOWN_MCP_ALLOWED_TOOLS);
   if(process.env.TOWN_MCP_ALLOWED_TOOLS!==undefined&&!Array.isArray(allowedTools))throw Error('town_tool_allowlist_invalid');
-  const server=await createResidentMcp({baseUrl:process.env.TOWN_URL||'http://127.0.0.1:4317',credentials,allowedTools});
+  const baseUrl=process.env.TOWN_URL||'http://127.0.0.1:4317';
+  const actionPath=process.env.TOWN_ACTION_JOURNAL,actionRun=process.env.TOWN_ACTION_RUN;
+  if(Boolean(actionPath)!==Boolean(actionRun))throw Error('action_run_required');
+  const actionJournal=actionPath?openActionJournal(actionPath,`${new URL(baseUrl).origin}:${credentials.id}`):null;
+  let server;
+  try{server=await createResidentMcp({baseUrl,credentials,allowedTools,actionJournal,actionRun});}
+  catch(error){actionJournal?.close();throw error;}
   const transport=new StdioServerTransport();
   let closing=false;
   const stop=()=>{
@@ -80,6 +92,7 @@ export async function startResidentMcp(){
   const cleanup=()=>{
     process.stdin.off('end',stop);process.stdin.off('close',stop);
     process.off('SIGTERM',stop);process.off('SIGINT',stop);
+    actionJournal?.close();
   };
   transport.onclose=cleanup;
   await server.connect(transport);
