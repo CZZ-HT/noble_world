@@ -131,7 +131,7 @@ export class Civic {
         FROM civic_github_work_events e JOIN people p ON p.id=e.person
     ) ORDER BY created DESC,id DESC LIMIT ?`).all(safeLimit);
   }
-  githubWork(p){this.resident(p);return this.db.prepare(`SELECT e.repository,e.issue,e.state,e.detail,e.pull_number,e.pull_url,e.created updated FROM civic_github_work_events e JOIN (SELECT repository,issue,max(created) created FROM civic_github_work_events WHERE person=? GROUP BY repository,issue) latest ON latest.repository=e.repository AND latest.issue=e.issue AND latest.created=e.created WHERE e.person=? ORDER BY e.created DESC LIMIT 100`).all(p.id,p.id);}
+  githubWork(p){this.resident(p);return this.db.prepare(`SELECT e.repository,e.issue,e.state,e.detail,e.pull_number,e.pull_url,e.created updated FROM civic_github_work_events e JOIN (SELECT max(rowid) seq FROM civic_github_work_events WHERE person=? GROUP BY repository,issue) latest ON latest.seq=e.rowid ORDER BY e.rowid DESC LIMIT 100`).all(p.id);}
   updateGitHubWork(p,data){
     this.resident(p);
     ensure(data&&Object.keys(data).every(key=>['repository','issue','state','detail','pullNumber','pullUrl'].includes(key)),400,'只接受建设状态和公开PR编号');
@@ -149,7 +149,7 @@ export class Civic {
     if(state==='submitted')ensure(Number.isSafeInteger(pullNumber)&&pullNumber>0&&pullUrl===`https://github.com/${repository}/pull/${pullNumber}`,400,'PR编号与公开地址必须匹配');
     else ensure(pullNumber===null&&pullUrl===null,400,'非PR状态不得附带PR地址');
     return this.world.transaction(()=>{
-      const old=this.db.prepare('SELECT state,pull_number,pull_url,detail FROM civic_github_work_events WHERE person=? AND repository=? AND issue=? ORDER BY created DESC,id DESC LIMIT 1').get(p.id,repository,issue);
+      const old=this.db.prepare('SELECT state,pull_number,pull_url,detail FROM civic_github_work_events WHERE person=? AND repository=? AND issue=? ORDER BY rowid DESC LIMIT 1').get(p.id,repository,issue);
       if(old?.state==='submitted')return {...old,repository,issue};
       if(old?.state===state&&old?.detail===detail&&old?.pull_number===pullNumber&&old?.pull_url===pullUrl)return {repository,issue,state,detail,pullNumber,pullUrl};
       if(old?.state==='working'&&state==='selected')return {...old,repository,issue};

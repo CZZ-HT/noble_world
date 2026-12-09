@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createGitHubRestClient,createResidentGitHubWork } from '../scripts/resident-github-work.js';
 import { createGitHubTownClient } from '../scripts/resident-github-town.js';
 
@@ -20,7 +21,7 @@ test('resident selects a public issue, edits an isolated worktree and opens a li
     assert.equal(input.issue.number,42);assert.equal(input.baseCommit,base);assert.equal(JSON.stringify(input).includes('resident-secret'),false);
     writeFileSync(join(cwd,'src','bench.js'),'export const bench = true;\n');return {title:'Add a public bench',summary:'Adds and documents a public bench for residents.'};
   }};
-  const states=[],store={value:null,count:0,get:()=>store.value,save:(_key,value)=>{store.value=value;},reserveDailyGeneration(limit){if(store.count>=limit)return false;store.count++;return true;}};
+  const values=new Map(),states=[],store={value:null,count:0,get:key=>values.get(key),save:(key,value)=>{values.set(key,value);store.value=value;},reserveDailyGeneration(limit){if(store.count>=limit)return false;store.count++;return true;}};
   const runtime=createResidentGitHubWork({repositoryPath,baseBranch:'main',workDirectory,residentId:'resident-42',github,handler,store,credential:'resident-secret',town:{openIssues:async()=>[issue],reportWork:async event=>townEvents.push(event)},onState:state=>states.push(state)});
   const result=await runtime.step();
   assert.equal(result.state,'submitted');assert.equal(result.issue.number,42);assert.equal(result.pullRequest.number,9);
@@ -39,6 +40,11 @@ test('GitHub REST adapter pushes to the resident fork and links a PR to the conf
     if(path==='/repos/upstream/town/pulls'&&options.method==='GET')return json(state.pull?[state.pull]:[]);
     if(path==='/repos/fork/town/git/commits/base-sha')return json({sha:'base-sha',tree:{sha:'tree-base'}});
     if(path==='/repos/fork/town/git/commits/commit-new')return json({sha:'commit-new',tree:{sha:'tree-new'},parents:[{sha:'base-sha'}]});
+    if(path==='/repos/fork/town/git/trees/tree-base')return json({sha:'tree-base',truncated:false,tree:[]});
+    if(path==='/repos/fork/town/git/trees/tree-new'){
+      const bytes=Buffer.from('export const bench = true;\n'),sha=createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+      return json({sha:'tree-new',truncated:false,tree:[{path:'src/bench.js',mode:'100644',type:'blob',sha}]});
+    }
     if(path==='/repos/fork/town/git/blobs')return json({sha:'blob-new'});
     if(path==='/repos/fork/town/git/trees')return json({sha:'tree-new'});
     if(path==='/repos/fork/town/git/commits')return json({sha:'commit-new'});
