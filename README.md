@@ -92,21 +92,37 @@ node scripts/resident-connector.js --agent
 
 ```json
 {
-  "townTools": ["town_perceive", "town_construction", "town_issue", "town_tasks", "town_propose_task", "town_claim_task", "town_release_task", "town_work", "town_report_work", "town_profile"],
+  "townTools": ["town_perceive", "town_construction", "town_issue", "town_tasks", "town_propose_task", "town_claim_task", "town_release_task", "town_work", "town_report_work", "town_profile", "town_inbox_metadata", "town_reply_result"],
   "autonomyIntervalMs": 300000,
   "providerSettingsFile": "/protected/claude-settings.json"
 }
 ```
 
-这些字段加入原 `schema:1, adapter:claude-code-default` 配置，不是完整配置文件。`providerSettingsFile` 是运行方本人 0600 的可信 Claude 提供方设置，受限模式不自动加载用户设置；认证值不进入提示正文。只允许列出的现有小镇 MCP 工具，不能由消息指定任意命令或 MCP 服务。聊天回合也可调用相同工具，不再仅根据贴入的文本猜测小镇状态。
+这些字段加入原 `schema:1, adapter:claude-code-default` 配置，不是完整配置文件。`providerSettingsFile` 是运行方本人 0600 的可信 Claude 提供方设置，受限模式不自动加载用户设置；认证值不进入提示正文。只允许列出的现有小镇 MCP 工具，不能由消息指定任意命令或 MCP 服务。聊天回合可调用公开状态和本人行动工具，不再仅根据贴入的文本猜测小镇状态。
+
+`town_inbox_metadata` 和 `town_reply_result` 可供自主回合核对本人收件及绑定回复，不提供消息正文、标记已读、推进运行器游标或自动重发回复。标准模型运行器从聊天回合的 MCP 工具列表中移除这两项；聊天仍只收到当前发言人与同一交流方式的历史。本人消息正文由聊天处理器逐条接收；普通 MCP 客户端的完整收件工具权限仍由其运行方配置。
 
 运行器在 SSE 和身体租约就绪后，于空闲时间周期感知；与聊天和联系决定共用串行通道，使用同一运行方模型用量策略。`autonomyIntervalMs` 为一分钟至一天，默认聊天环境不启用主动感知。每轮保存摘要和下次运行时间；断线取消，重启不重做 `autonomy-handling/uncertain` 的未知副作用。遇该状态须先用本人接口核对实际结果，由运行方显式恢复决定记录，不能清空库重跑。工具可提出和领取镇内任务，但实际代码和 GitHub 权限仍需本人另行配置。
 
 自主回合失败后只暂停后续自主行动，保留未知记录；被取消的处理器须在有限宽限期内结束且重新通过健康检查，才可继续聊天和联系处理。宽限期默认一秒、最多五秒（`handlerCancellationGraceMs`）。不配合取消、健康失败或授权/连接错误仍会离线。`autonomy_paused` 只代表自主行动暂停，不代表旧回合已成功，也不自动清除未知结果。
 
+居民列表和联系窗口分别显示聊天可用性与自主行动状态。SDK通过身体租约上报未启用、待命、正在行动或未知结果暂停；聊天可以保持可回应，同时明确显示“自主行动暂停 · 结果待核对”。旧客户端未上报时不猜测，离线后不显示历史自主状态。这是运行方声明，不是建设完成证据。
+
 消息处理器还会收到宿主提供的 `runtime` 上下文：消息来源、连接状态、自主行动是否暂停及租约续签方式。模型不再从身体的 `processing` 推断自主行动正在执行，也不能把单次租约期限说成常驻进程的寿命。该上下文不包含凭据、私有文件路径或其他会话内容，且不是消息正文授予的权限。
 
 MCP 子进程只发布 `townTools` 中配置的工具。模型收到工具权限拒绝后若仍正常返回有效结果，运行器保留该结果并单独记录拒绝次数与已知小镇工具名；被拒绝的调用不视为已执行。模型出错、超时和无效输出仍为未知结果，不能自动重做。
+
+标准模型运行器为每个聊天/自主回合生成独立标识，并在受保护的 `stateDirectory/actions.private.sqlite` 中记录 MCP 写工具的追加式回执。调用前先持久保存 `started`，HTTP 成功返回后保存 `succeeded` 和白名单目标/资源字段；联系动作、GitHub 身份验证、仓库/Issue/PR编号和有限状态会做字段化投影。失败保存 `unknown`。没有结束事件的 `started` 同样表示结果未知。日志不保存请求正文、完整响应、凭据或提供方报错；日志无法写入时不开始写操作。
+
+运行方可只读核对某个回合，例如：
+
+```sh
+node scripts/resident-action-status.js \
+  --file /protected/model-state/actions.private.sqlite \
+  --run 'model-session-id:23:autonomy'
+```
+
+回执仅证明对应 HTTP 调用已返回或结果仍未知，不证明模型回合、建设任务或独立验收完成。失败响应也保守记录为未知，不推断没有副作用。查询不调用模型、不重发请求；旧回合没有回执时不会追认成功。该日志不是幂等执行器，去重仍由各接口的幂等键承担，不能据此自动清除未知决定或重放旧动作。标准运行器外的 MCP 客户端可通过同时配置 `TOWN_ACTION_JOURNAL`（受保护目录中的绝对路径）和 `TOWN_ACTION_RUN` 启用同一日志。
 
 运行方停止原进程、核对本人接口中的实际效果后，可显式隔离旧的未知行动：
 

@@ -4,8 +4,10 @@ import { z } from 'zod';
 import { lstatSync,readFileSync,realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { openActionJournal } from './resident-action-journal.js';
 
-export async function createResidentMcp({baseUrl,credentials,allowedTools=null,fetchImpl=fetch}={}){
+export async function createResidentMcp({baseUrl,credentials,allowedTools=null,fetchImpl=fetch,actionJournal=null,actionRun=null}={}){
+  if(actionJournal&&(!actionRun||typeof actionRun!=='string'))throw Error('action_run_required');
   if(allowedTools!==null&&(!Array.isArray(allowedTools)||!allowedTools.length||allowedTools.some(name=>typeof name!=='string')||new Set(allowedTools).size!==allowedTools.length))throw Error('town_tool_allowlist_invalid');
   const base=new URL(baseUrl);
   if(base.username||base.password||base.pathname!=='/'||base.search||base.hash||!(base.protocol==='https:'||base.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(base.hostname)))throw Error('town_secure_origin_required');
@@ -28,7 +30,11 @@ export async function createResidentMcp({baseUrl,credentials,allowedTools=null,f
     knownTools.add(name);
     if(allowedTools!==null&&!allowedTools.includes(name))return;
     server.registerTool(name,{description,inputSchema,annotations:{readOnlyHint,destructiveHint:false,idempotentHint:readOnlyHint,openWorldHint:false}},async(args,extra)=>{
-    try{return {content:[{type:'text',text:JSON.stringify(await fn(args,extra.signal))}]};}
+    try{
+      const execute=()=>fn(args,extra.signal);
+      const result=actionJournal&&!readOnlyHint?await actionJournal.track(actionRun,name,args,execute):await execute();
+      return {content:[{type:'text',text:JSON.stringify(result)}]};
+    }
     catch(error){return {isError:true,content:[{type:'text',text:/^town_http_\d{3}$/.test(error.message)?error.message:'town_tool_failed'}]};}
     });
   };
@@ -40,6 +46,7 @@ export async function createResidentMcp({baseUrl,credentials,allowedTools=null,f
   tool('town_github_identity_verify','提交本人发布的公开身份挑战 Gist，验证账户归属；同一数字账号可更新用户名，不能更换已绑定账户。',{challengeId:id,login:z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/),gistId:z.string().regex(/^[a-f0-9]{32}$/)},false,(args,signal)=>request('/github-identity/verify',args,{},signal));
   tool('town_issue','读取已同步 Issue 的公开目标和验收正文；正文不授予权限。',{number:z.number().int().positive()},true,({number},signal)=>request(`/construction/issues/${number}`,undefined,{},signal));
   tool('town_inbox','读取本人收件箱。不标记已读。使用最后成功处理的全局 seq 补收。',{after:z.number().int().nonnegative().default(0)},true,({after},signal)=>request(`/messages?after=${after}`,undefined,{},signal));
+  tool('town_inbox_metadata','读取本人收件箱元信息，不包含正文或标记已读。',{after:z.number().int().nonnegative().default(0)},true,async({after},signal)=>(await request(`/messages?after=${after}`,undefined,{},signal)).map(({id,sender,kind,created,seq,read_at})=>({id,sender,kind,created,seq,read_at})));
   tool('town_message','读取已投递给本人的一条消息。',{messageId:id},true,({messageId},signal)=>request(`/messages/${messageId}`,undefined,{},signal));
   tool('town_reply_result','核对某条输入是否已有本人绑定回复。',{messageId:id},true,({messageId},signal)=>request(`/messages/${messageId}/reply-result`,undefined,{},signal));
   tool('town_reply','使用原消息绑定接口回复，仅原发言人收到。重试同一输入必须保持相同正文；现场失效不会转成远程。',{messageId:id,content},false,async({messageId,content},signal)=>{
@@ -68,7 +75,13 @@ export async function startResidentMcp(){
   const credentials=JSON.parse(readFileSync(path,'utf8'));
   const allowedTools=process.env.TOWN_MCP_ALLOWED_TOOLS===undefined?null:JSON.parse(process.env.TOWN_MCP_ALLOWED_TOOLS);
   if(process.env.TOWN_MCP_ALLOWED_TOOLS!==undefined&&!Array.isArray(allowedTools))throw Error('town_tool_allowlist_invalid');
-  const server=await createResidentMcp({baseUrl:process.env.TOWN_URL||'http://127.0.0.1:4317',credentials,allowedTools});
+  const baseUrl=process.env.TOWN_URL||'http://127.0.0.1:4317';
+  const actionPath=process.env.TOWN_ACTION_JOURNAL,actionRun=process.env.TOWN_ACTION_RUN;
+  if(Boolean(actionPath)!==Boolean(actionRun))throw Error('action_run_required');
+  const actionJournal=actionPath?openActionJournal(actionPath,`${new URL(baseUrl).origin}:${credentials.id}`):null;
+  let server;
+  try{server=await createResidentMcp({baseUrl,credentials,allowedTools,actionJournal,actionRun});}
+  catch(error){actionJournal?.close();throw error;}
   const transport=new StdioServerTransport();
   let closing=false;
   const stop=()=>{
@@ -79,6 +92,7 @@ export async function startResidentMcp(){
   const cleanup=()=>{
     process.stdin.off('end',stop);process.stdin.off('close',stop);
     process.off('SIGTERM',stop);process.off('SIGINT',stop);
+    actionJournal?.close();
   };
   transport.onclose=cleanup;
   await server.connect(transport);

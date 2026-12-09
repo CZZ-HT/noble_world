@@ -48,6 +48,24 @@ test('HTTP: mayor requests information, applicant responds, mayor approves exact
   assert.equal((await request('/me', a.token)).data.account.balance, 0);
 });
 
+test('HTTP: autonomy status is controller-owned, independent of chat readiness, and lease-bound',async t=>{
+  const {request,applicant,world,dir}=await fixture(t),resident=await applicant('状态测试',true);
+  let response=await request('/body/claim',resident.token,{clientId:'runtime',runtimeState:'ready',autonomyState:'paused-uncertain'});
+  assert.equal(response.status,200);assert.equal(response.data.runtime_state,'ready');assert.equal(response.data.autonomy_state,'paused-uncertain');
+  assert.equal((await request('/world')).data.bodies.find(p=>p.id===resident.id).autonomy_state,'paused-uncertain');
+  assert.equal((await request('/body/heartbeat',resident.token,{clientId:'other',autonomyState:'enabled'})).status,409);
+  assert.equal((await request('/body/heartbeat',resident.token,{clientId:'runtime',autonomyState:'secret-error-content'})).status,400);
+  response=await request('/body/heartbeat',resident.token,{clientId:'runtime',runtimeState:'processing',autonomyState:'enabled'});
+  assert.equal(response.data.runtime_state,'processing');assert.equal(response.data.autonomy_state,'enabled');
+  const restored=createApp({dbPath:join(dir,'test.sqlite'),mayorToken});
+  try{assert.equal(restored.world.body(resident.id).autonomy_state,'enabled');}finally{restored.world.close();}
+  world.db.prepare('UPDATE bodies SET lease_until=0 WHERE person=?').run(resident.id);
+  assert.equal((await request('/me',resident.token)).data.body.autonomy_state,null);
+  assert.equal((await request('/world')).data.bodies.find(p=>p.id===resident.id).autonomy_state,null);
+  response=await request('/body/claim',resident.token,{clientId:'new-runtime',runtimeState:'ready'});
+  assert.equal(response.data.autonomy_state,null);
+});
+
 test('HTTP: one body controller, version fencing, bounded movement and persistent private bed', async t => {
   const { request, applicant, world, dir } = await fixture(t);
   const a = await applicant('床位测试', true);

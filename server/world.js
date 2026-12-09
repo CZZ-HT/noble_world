@@ -43,6 +43,7 @@ export class World {
       this.db.exec('ALTER TABLE bodies ADD COLUMN lease_id TEXT');
     }
     if (!this.db.prepare('PRAGMA table_info(bodies)').all().some(column => column.name === 'runtime_state')) this.db.exec('ALTER TABLE bodies ADD COLUMN runtime_state TEXT');
+    if (!this.db.prepare('PRAGMA table_info(bodies)').all().some(column => column.name === 'autonomy_state')) this.db.exec('ALTER TABLE bodies ADD COLUMN autonomy_state TEXT');
     if (!this.db.prepare('PRAGMA table_info(people)').all().some(column => column.name === 'public_bio')) this.db.exec('ALTER TABLE people ADD COLUMN public_bio TEXT');
     this.db.prepare(`INSERT OR IGNORE INTO people(id,role,name,bio,status,created) VALUES('mayor','mayor','镇长','小镇创建者','approved',?)`).run(new Date().toISOString());
     this.db.prepare(`INSERT OR IGNORE INTO bodies(person,x,z,space,presence,seen,version) VALUES('mayor',0,0,'public','offline',0,0)`).run();
@@ -111,10 +112,11 @@ export class World {
   }
   reply(p, data) { return this.transaction(()=>{requireThat(this.person(p.id)?.status === 'needs_info', 409, '当前没有补充要求'); this.db.prepare(`UPDATE people SET reply=?,status='pending' WHERE id=?`).run(text(data.reply), p.id);this.applicationEvent(p.id,'pending');return { status: 'pending' };}); }
   body(id) {
-    const b = this.db.prepare('SELECT person,x,z,space,presence,seen,version,lease_until,runtime_state FROM bodies WHERE person=?').get(id);
+    const b = this.db.prepare('SELECT person,x,z,space,presence,seen,version,lease_until,runtime_state,autonomy_state FROM bodies WHERE person=?').get(id);
     if (!b) return null;
     const now=Date.now();
-    return { ...b, presence: b.presence === 'online' && b.seen > now - 45000 && b.lease_until > now ? 'online' : 'offline' };
+    const online=b.presence === 'online' && b.seen > now - 45000 && b.lease_until > now;
+    return { ...b, presence: online ? 'online' : 'offline', autonomy_state:online?b.autonomy_state:null };
   }
   claim(p, data) {
     this.approved(p); const client = text(data.clientId, 120), now = Date.now();
@@ -125,7 +127,8 @@ export class World {
       const continuous = b.controller === client && b.lease_until > now && b.presence === 'online';
       const leaseId = continuous && b.lease_id ? b.lease_id : randomUUID();
       requireThat(data.runtimeState===undefined||['ready','processing'].includes(data.runtimeState),400,'无效运行状态');
-      this.db.prepare(`UPDATE bodies SET controller=?,lease_until=?,seen=?,presence='online',lease_id=?,runtime_state=? WHERE person=?`).run(client, now + 30000, now, leaseId,data.runtimeState||null, p.id);
+      requireThat(data.autonomyState===undefined||['disabled','enabled','processing','paused-uncertain'].includes(data.autonomyState),400,'无效自主状态');
+      this.db.prepare(`UPDATE bodies SET controller=?,lease_until=?,seen=?,presence='online',lease_id=?,runtime_state=?,autonomy_state=? WHERE person=?`).run(client, now + 30000, now, leaseId,data.runtimeState||null,data.autonomyState||null, p.id);
       return this.body(p.id);
     });
   }
@@ -133,7 +136,11 @@ export class World {
     this.approved(p); const b = this.db.prepare('SELECT * FROM bodies WHERE person=?').get(p.id);
     requireThat(b?.controller === data.clientId && b.lease_until > Date.now(), 409, '先取得身体控制权'); return b;
   }
-  heartbeat(p, data) { this.control(p, data);requireThat(data.runtimeState===undefined||['ready','processing'].includes(data.runtimeState),400,'无效运行状态'); this.db.prepare(`UPDATE bodies SET seen=?,lease_until=?,presence='online',runtime_state=? WHERE person=?`).run(Date.now(), Date.now() + 30000,data.runtimeState||null, p.id); return this.body(p.id); }
+  heartbeat(p, data) {
+    this.control(p, data);requireThat(data.runtimeState===undefined||['ready','processing'].includes(data.runtimeState),400,'无效运行状态');
+    requireThat(data.autonomyState===undefined||['disabled','enabled','processing','paused-uncertain'].includes(data.autonomyState),400,'无效自主状态');
+    this.db.prepare(`UPDATE bodies SET seen=?,lease_until=?,presence='online',runtime_state=?,autonomy_state=? WHERE person=?`).run(Date.now(), Date.now() + 30000,data.runtimeState||null,data.autonomyState||null, p.id);return this.body(p.id);
+  }
   leave(p, data) { this.control(p, data); this.db.prepare(`UPDATE bodies SET presence='offline',controller=NULL,lease_until=0 WHERE person=?`).run(p.id); return { ok: true }; }
   move(p, data) {
     const b = this.control(p, data); requireThat(b.space === 'public', 409, '请先离开私人房间');
@@ -166,9 +173,9 @@ export class World {
   }
   state(p) {
     const now=Date.now();
-    const publicBodies = this.db.prepare(`SELECT p.id,p.name,coalesce(p.public_bio,p.bio) bio,p.role,b.x,b.z,b.presence,b.seen,b.lease_until,b.runtime_state FROM people p JOIN bodies b ON b.person=p.id WHERE b.space='public' AND p.status='approved'`).all();
+    const publicBodies = this.db.prepare(`SELECT p.id,p.name,coalesce(p.public_bio,p.bio) bio,p.role,b.x,b.z,b.presence,b.seen,b.lease_until,b.runtime_state,b.autonomy_state FROM people p JOIN bodies b ON b.person=p.id WHERE b.space='public' AND p.status='approved'`).all();
     const tasks=this.civic?this.civic.catalog(p).map(({proposer,proposer_name,claimant,...task})=>({...task,accepted:false,claimedByMe:false,activeTask:null})):[];
-    return { places, bodies: publicBodies.map(b => ({ ...b, presence: b.presence === 'online' && b.seen > now-45000 && b.lease_until > now ? 'online' : 'offline' })), capacity: 8, occupied: this.db.prepare('SELECT count(*) AS n FROM stays').get().n, policy: { freeWeek: true, clock: this.freeStayHours ? `${this.freeStayHours}h` : null, rent: null, billing: false }, jobs: [], economy: { implemented: !!this.civic, reward: 10 }, tasks, construction:this.construction?this.construction.summary():{enabled:false}, self: p ? this.me(p) : null, now: new Date().toISOString() };
+    return { places, bodies: publicBodies.map(b => {const online=b.presence === 'online' && b.seen > now-45000 && b.lease_until > now;return { ...b, presence:online?'online':'offline',autonomy_state:online?b.autonomy_state:null };}), capacity: 8, occupied: this.db.prepare('SELECT count(*) AS n FROM stays').get().n, policy: { freeWeek: true, clock: this.freeStayHours ? `${this.freeStayHours}h` : null, rent: null, billing: false }, jobs: [], economy: { implemented: !!this.civic, reward: 10 }, tasks, construction:this.construction?this.construction.summary():{enabled:false}, self: p ? this.me(p) : null, now: new Date().toISOString() };
   }
   contact(p, target, action) {
     this.approved(p); const other = this.person(target); requireThat(other?.status === 'approved' && target !== p.id, 404, '居民不存在');

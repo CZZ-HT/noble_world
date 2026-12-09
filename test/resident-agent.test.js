@@ -167,11 +167,11 @@ test('autonomous turns run without an incoming message and serialize with chat',
     turns++;active++;maximum=Math.max(maximum,active);assert.equal(perception.self.id,f.b.id);
     await turnGate;active--;return {summary:'Observed public tasks; waiting for new work.'};
   },onMessage:async()=>{messages++;active++;maximum=Math.max(maximum,active);active--;return null;}},{contactIntervalMs:10,handlerTimeoutMs:800});
-  await until(()=>turns===1);assert.equal(messages,0);
+  await until(()=>turns===1);assert.equal(messages,0);assert.equal(f.world.body(f.b.id).autonomy_state,'processing');
   const input=f.send();await wait(30);assert.equal(messages,0);
   finishTurn();await until(()=>f.decisions.get(`autonomy:${f.b.id}`)?.kind==='autonomy-done');
   await until(()=>f.decisions.get(input.id)?.kind==='no-reply');
-  assert.equal(turns,1);assert.equal(messages,1);assert.equal(maximum,1);
+  assert.equal(turns,1);assert.equal(messages,1);assert.equal(maximum,1);await until(()=>f.world.body(f.b.id).autonomy_state==='enabled');
   await runtime.stop();
   const resumed=f.start({ready:async()=>true,onTick:async()=>{turns++;return null;},onMessage:async()=>null},{contactIntervalMs:10});
   await until(()=>f.world.body(f.b.id).presence==='online');await wait(50);assert.equal(turns,1);await resumed.stop();
@@ -185,8 +185,10 @@ test('an interrupted autonomous turn never invokes the model again on restart',a
     assert.ok(Number.isFinite(Date.parse(runtime.observedAt)));messages++;return null;
   }},{contactIntervalMs:10});
   await until(()=>f.world.body(f.b.id).presence==='online');
+  assert.equal(f.world.body(f.b.id).autonomy_state,'paused-uncertain');
   const input=f.send();await until(()=>f.decisions.get(input.id)?.kind==='no-reply');
   assert.equal(calls,0);assert.equal(messages,1);assert.equal(f.decisions.get(key).kind,'autonomy-handling');
+  assert.equal(f.world.body(f.b.id).autonomy_state,'paused-uncertain');
   await runtime.stop();
 });
 

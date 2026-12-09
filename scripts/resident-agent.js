@@ -19,14 +19,15 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
   if(base.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(base.hostname)||base.username||base.password)throw failure('loopback_required',true);
   const controller=new AbortController(),clientId=`resident-${randomUUID()}`;
   let connector,body=null,stopped=false,busy=false,readyUntil=0,streamOpen=false,tickTimer,tickRunning=Promise.resolve(),terminalError=null,leaving=null;
-  let contactTimer,contactRunning=Promise.resolve();
+  let contactTimer,contactRunning=Promise.resolve(),autonomyRunning=false;
   let streamSignal=controller.signal;
+  const autonomyState=()=>typeof handler.onTick!=='function'?'disabled':autonomyRunning?'processing':['autonomy-handling','autonomy-uncertain'].includes(decisions.get(`autonomy:${id}`)?.kind)?'paused-uncertain':'enabled';
+  const runtimeFields=runtimeState=>({clientId,runtimeState,autonomyState:autonomyState()});
   const runtimeContext=()=>{
-    const decision=decisions.get(`autonomy:${id}`);
     return {
       observedAt:new Date().toISOString(),messageSource:'authenticated-town-delivery',
       connection:streamOpen?'connected':'disconnected',leaseRenewedBy:'resident-runtime',heartbeatMs,
-      autonomy:typeof handler.onTick!=='function'?'disabled':['autonomy-handling','autonomy-uncertain'].includes(decision?.kind)?'paused-uncertain':'enabled',
+      autonomy:autonomyState(),
       lifetime:'until-runtime-stop-or-health-failure'
     };
   };
@@ -83,7 +84,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
     try {
       if(!busy&&readyUntil-Date.now()<heartbeatMs)await checkReady(controller.signal);
       if(!busy&&readyUntil<=Date.now())throw failure('handler_health_expired',true);
-      body=await request('/body/heartbeat','POST',{clientId,runtimeState:busy?'processing':'ready'});
+      body=await request('/body/heartbeat','POST',runtimeFields(busy?'processing':'ready'));
     } catch(error){await fail(error);}
     finally{if(!stopped&&streamOpen)tickTimer=setTimeout(()=>{tickRunning=tick();},heartbeatMs);}
   };
@@ -100,7 +101,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
         if(decision&&['contact-done','contact-uncertain','contact-handling'].includes(decision.kind))continue;
         busy=true;
         try {
-          body=await request('/body/heartbeat','POST',{clientId,runtimeState:'processing'});
+          body=await request('/body/heartbeat','POST',runtimeFields('processing'));
           state('processing');
           if(decision?.kind==='contact-deferred'){
             await request(`/contacts/${encodeURIComponent(contact.id)}`,'POST',{action:'defer'});
@@ -121,7 +122,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
         }finally{
           busy=false;
           if(!stopped&&streamOpen){
-            body=await request('/body/heartbeat','POST',{clientId,runtimeState:'ready'});
+            body=await request('/body/heartbeat','POST',runtimeFields('ready'));
             state('ready');
           }
         }
@@ -137,7 +138,8 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
         try{
           await tickRunning;
           if(stopped||!streamOpen)return;
-          body=await request('/body/heartbeat','POST',{clientId,runtimeState:'processing'});state('processing');
+          autonomyRunning=true;
+          body=await request('/body/heartbeat','POST',runtimeFields('processing'));state('processing');
           const perception=await request('/perception','GET',undefined,streamSignal);
           if(stopped||!streamOpen||streamSignal.aborted)return;
           decisions.save(key,0,'autonomy-handling');
@@ -153,8 +155,8 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
           }
           throw error;
         }finally{
-          busy=false;
-          if(!stopped&&streamOpen){body=await request('/body/heartbeat','POST',{clientId,runtimeState:'ready'});state('ready');}
+          autonomyRunning=false;busy=false;
+          if(!stopped&&streamOpen){body=await request('/body/heartbeat','POST',runtimeFields('ready'));state('ready');}
         }
       }
     }catch(error){if(!stopped)await fail(error);}
@@ -177,7 +179,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
           if(stopped)throw failure('stopped',true);
           streamSignal=signal;
           await checkReady(signal);streamOpen=true;
-          try{body=await request('/body/claim','POST',{clientId,runtimeState:'ready'},signal);}
+          try{body=await request('/body/claim','POST',runtimeFields('ready'),signal);}
           catch(error){
             streamOpen=false;
             // The server may have committed a claim before the connection was lost.
@@ -208,7 +210,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
             if(stopped||!streamOpen||signal.aborted)throw failure('resident_not_ready',true);
             busy=true;state('processing');
             try {
-              body=await request('/body/heartbeat','POST',{clientId,runtimeState:'processing'},signal);
+              body=await request('/body/heartbeat','POST',runtimeFields('processing'),signal);
               const perception=await request('/perception','GET',undefined,signal);
               decisions.save(message.id,event.seq,'handling');
               const result=await bounded(inner=>handler.onMessage(message,{event,signal:inner,perception,runtime:runtimeContext(),timeoutMs:handlerTimeoutMs}),signal,handlerTimeoutMs);
@@ -225,7 +227,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
             } finally {
               busy=false;
               if(!stopped&&streamOpen&&!signal.aborted){
-                try{body=await request('/body/heartbeat','POST',{clientId,runtimeState:'ready'},signal);state('ready');}
+                try{body=await request('/body/heartbeat','POST',runtimeFields('ready'),signal);state('ready');}
                 catch(error){await fail(error);}
               }
             }
