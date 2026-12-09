@@ -105,3 +105,17 @@ test('autonomy configuration rejects unapproved tools, unsafe provider paths and
   }
   writeFileSync(file,JSON.stringify(base),{mode:0o600});assert.deepEqual(loadModelSettings(file).townTools,['town_perceive']);
 });
+
+test('provider settings are used consistently for health checks, contacts and ordinary chat',async t=>{
+  const f=fixture(t);await f.handler.close();
+  const provider=join(f.dir,'provider.private.json');writeFileSync(provider,'{}',{mode:0o600});
+  const calls=[],handler=createModelHandler({executable:process.execPath,stateDirectory:f.dir,maxGenerations:null,lifetimeMs:null,timeoutMs:2000,biography:'test',providerSettingsFile:provider},
+    {spawnImpl:(_exe,args,options)=>{calls.push(args);return spawn(process.execPath,[join(f.dir,'fixture.cjs'),...args],options);}});
+  try{
+    assert.equal(await handler.ready(),true);
+    await handler.onContactRequest({id:'visitor',name:'visitor'});
+    await handler.onMessage({id:'message',sender:'visitor',kind:'remote',content:'test'});
+    assert.equal(calls.length,3);
+    for(const args of calls){assert.equal(args[args.indexOf('--settings')+1],provider);assert.ok(args.includes('--safe-mode'));}
+  }finally{await handler.close();}
+});

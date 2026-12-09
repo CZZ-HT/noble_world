@@ -35,11 +35,12 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
     try{await leaving;}finally{leaving=null;}
   };
   const bounded=async(fn,signal,timeoutMs)=>{
+    if(signal.aborted)throw failure('handler_cancelled',true);
     const operation=new AbortController(),cancel=()=>operation.abort();
     signal.addEventListener('abort',cancel,{once:true});
     if(signal.aborted)operation.abort();
     let timer;
-    try{return await Promise.race([Promise.resolve().then(()=>fn(operation.signal)),new Promise((_,reject)=>{
+    try{return await Promise.race([Promise.resolve().then(()=>{if(operation.signal.aborted)throw failure('handler_cancelled',true);return fn(operation.signal);}),new Promise((_,reject)=>{
       const abort=()=>reject(failure('handler_deadline',true));
       operation.signal.addEventListener('abort',abort,{once:true});
       if(operation.signal.aborted)abort();
@@ -103,6 +104,8 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
             state('ready');
           }
         }
+        // Let queued messages run between contact decisions and autonomous turns.
+        return;
       }
       if(!stopped&&streamOpen&&!busy&&typeof handler.onTick==='function'){
         const key=`autonomy:${id}`,previous=decisions.get(key);
@@ -114,7 +117,8 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
           await tickRunning;
           if(stopped||!streamOpen)return;
           body=await request('/body/heartbeat','POST',{clientId,runtimeState:'processing'});state('processing');
-          const perception=await request('/perception');
+          const perception=await request('/perception','GET',undefined,streamSignal);
+          if(stopped||!streamOpen||streamSignal.aborted)return;
           decisions.save(key,0,'autonomy-handling');
           const result=await bounded(signal=>handler.onTick({signal,perception,timeoutMs:handlerTimeoutMs}),streamSignal,handlerTimeoutMs);
           if(stopped||!streamOpen||controller.signal.aborted||streamSignal.aborted)throw failure('autonomy_cancelled',true);
@@ -142,7 +146,8 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
       if(me.id!==id||me.status!=='approved'||!me.body)throw failure('identity_rejected',true);
       if(synthetic){const configuration=await request('/public');if(configuration.syntheticRuntimeAllowed!==true)throw failure('synthetic_requires_isolated_server',true);}
       await checkReady(controller.signal);
-      connector=connectMessages({...streamOptions,baseUrl:base.origin,token,cursorStore,fetchImpl,handlerTimeoutMs:handlerTimeoutMs+requestTimeoutMs*3,cancellationGraceMs:requestTimeoutMs*2+1000,
+      // A message may wait for one active contact/autonomous turn before its own turn.
+      connector=connectMessages({...streamOptions,baseUrl:base.origin,token,cursorStore,fetchImpl,handlerTimeoutMs:handlerTimeoutMs*2+requestTimeoutMs*10+readyTimeoutMs,cancellationGraceMs:requestTimeoutMs*2+1000,
         onOpen:async({signal})=>{
           if(stopped)throw failure('stopped',true);
           streamSignal=signal;

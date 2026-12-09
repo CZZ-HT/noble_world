@@ -46,6 +46,7 @@ export function createModelHandler(settings,{onEvidence=()=>{},spawnImpl=spawn,t
   const kill=child=>{try{process.kill(-child.pid,'SIGKILL');}catch{child.kill('SIGKILL');}};
   const run=(args,input,{signal,timeoutMs=3000}={})=>new Promise((resolve,reject)=>{
     if(closed||active||signal?.aborted)return reject(fault('model_unavailable'));
+    if(settings.providerSettingsFile)args=['--settings',settings.providerSettingsFile,...args];
     const child=spawnImpl(settings.executable,args,{cwd,env:{HOME:process.env.HOME,PATH:process.env.PATH,TMPDIR:process.env.TMPDIR,USER:process.env.USER,LANG:'zh_CN.UTF-8',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1'},shell:false,detached:true,stdio:['pipe','pipe','pipe']});
     let output='',bytes=0,errorBytes=0,reason=null;active=child;
     const abort=()=>{reason='model_cancelled';kill(child);};signal?.addEventListener('abort',abort,{once:true});
@@ -62,7 +63,6 @@ export function createModelHandler(settings,{onEvidence=()=>{},spawnImpl=spawn,t
   const toolArgs=(schema,prompt)=>{
     const mcp={mcpServers:{town:{command:process.execPath,args:[fileURLToPath(new URL('./resident-mcp.js',import.meta.url))],env:{TOWN_URL:townContext.baseUrl,TOWN_CREDENTIAL_FILE:townContext.credentialFile}}}};
     const args=['--restricted','--print','--tools','','--strict-mcp-config','--mcp-config',JSON.stringify(mcp),'--allowedTools',settings.townTools.map(name=>`mcp__town__${name}`).join(','),'--disable-slash-commands','--no-chrome','--no-session-persistence','--permission-mode','dontAsk','--permission-prompts','none','--output-format','json','--json-schema',JSON.stringify(schema),'--system-prompt',prompt];
-    if(settings.providerSettingsFile)args.push('--settings',settings.providerSettingsFile);
     return args;
   };
   const handler={

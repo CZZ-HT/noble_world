@@ -193,3 +193,27 @@ test('stream disconnect cancels an autonomous turn and preserves uncertain outco
   await until(()=>started);f.world.events.close();await assert.rejects(runtime.done);
   assert.equal(cancelled,true);assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-uncertain');assert.equal(f.world.body(f.b.id).presence,'offline');
 });
+
+test('disconnect during perception does not start an autonomous callback or save an unknown action',async t=>{
+  const f=await fixture(t);let perceptionStarted=false,releasePerception,calls=0,eventSignal;
+  const gate=new Promise(resolve=>{releasePerception=resolve;});t.after(releasePerception);
+  const fetchImpl=async(url,options)=>{
+    if(url.pathname==='/api/messages/events')eventSignal=options.signal;
+    const response=await fetch(url,options);
+    if(url.pathname==='/api/perception'){perceptionStarted=true;await gate;}
+    return response;
+  };
+  const runtime=f.start({ready:async()=>true,onTick:async()=>{calls++;return null;},onMessage:async()=>null},{contactIntervalMs:10,fetchImpl});
+  await until(()=>perceptionStarted);f.world.events.close();await until(()=>eventSignal.aborted);releasePerception();
+  await until(()=>f.world.body(f.b.id).presence==='offline');
+  await runtime.stop();assert.equal(calls,0);assert.equal(f.decisions.get(`autonomy:${f.b.id}`),undefined);
+});
+
+test('a queued chat retains its full model deadline after a long autonomous turn',async t=>{
+  const f=await fixture(t);let started=false,messages=0;
+  const runtime=f.start({ready:async()=>true,onTick:async()=>{started=true;await wait(320);return null;},onMessage:async()=>{messages++;await wait(320);return null;}},
+    {contactIntervalMs:10,handlerTimeoutMs:400,requestTimeoutMs:50,readyTtlMs:1000,streamOptions:{idleMs:100,minRetryMs:5,maxRetryMs:10}});
+  await until(()=>started);const input=f.send();
+  await until(()=>f.decisions.get(input.id)?.kind==='no-reply');
+  assert.equal(messages,1);assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-done');await runtime.stop();
+});
