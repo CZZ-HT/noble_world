@@ -27,12 +27,17 @@ export function createGitHubCliFetch({repository,execFileImpl=execFile}={}){
     const args=['api','--hostname','github.com','graphql','-f',`query=${query}`,'-f',`owner=${owner}`,'-f',`name=${name}`];
     if(kind)args.push('-F',cursor===null?'cursor=null':`cursor=${cursor}`);
     const stdout=await new Promise((resolve,reject)=>{
-      execFileImpl('gh',args,{
+      execFileImpl('gh',['api','--include',...args.slice(1)],{
         encoding:'utf8',timeout:10000,maxBuffer:2*1024*1024,signal:options.signal,
         env:{PATH:process.env.PATH,HOME:process.env.HOME,...(process.env.GH_CONFIG_DIR?{GH_CONFIG_DIR:process.env.GH_CONFIG_DIR}:{}),GH_PROMPT_DISABLED:'1'}
       },(error,stdout)=>error?reject(Error('github_cli_read_failed')):resolve(stdout));
     });
-    const result=JSON.parse(stdout),repo=result?.data?.repository;
+    const response=/^HTTP\/\d(?:\.\d)?\s+(\d{3})\b/m.exec(stdout);
+    if(!response||Number(response[1])<200||Number(response[1])>=300||/^Location:/im.test(stdout.split('\r\n\r\n')[0]||stdout.split('\n\n')[0]))throw Error('github_cli_redirect_or_http_error');
+    const headersEnd=stdout.indexOf('\r\n\r\n',response.index);
+    const separator=headersEnd>=0?4:2,bodyStart=headersEnd>=0?headersEnd+separator:stdout.indexOf('\n\n',response.index)+2;
+    if(bodyStart<separator)throw Error('github_cli_response_invalid');
+    const body=stdout.slice(bodyStart),result=JSON.parse(body),repo=result?.data?.repository;
     if(result.errors?.length||!repo||repo.nameWithOwner?.toLowerCase()!==repository.toLowerCase()||repo.isPrivate!==false)throw Error('github_cli_repository_mismatch');
     if(!kind)return Response.json({full_name:repo.nameWithOwner,private:false});
     const connection=repo[kind],info=connection?.pageInfo;
