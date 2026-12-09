@@ -99,7 +99,7 @@ test('enabled chat uses the configured town tools and reports their capability a
     assert.match(call.args[call.args.indexOf('--system-prompt')+1],/使用运行方明确提供的小镇工具/);
     assert.ok(call.input.publicRules.some(rule=>rule.includes('已配置的小镇工具')));
     assert.equal(evidence[0].toolCalls,null);assert.deepEqual(evidence[0].toolsEnabled,['town_perceive']);
-    assert.equal(evidence[0].deniedToolCount,1);assert.deepEqual(evidence[0].deniedToolNames,[]);
+    assert.equal(evidence[0].deniedToolCount,1);assert.deepEqual(evidence[0].deniedToolNames,['town_inbox']);
     assert.equal(JSON.stringify(evidence).includes('not-for-logs'),false);
     assert.equal(call.input.runtime.autonomy,'paused-uncertain');
     assert.equal(call.input.runtime.messageSource,'authenticated-town-delivery');
@@ -121,6 +121,43 @@ test('autonomy configuration rejects unapproved tools, unsafe provider paths and
     assert.throws(()=>loadModelSettings(file),/invalid_town_tools|invalid_autonomy_interval|protected_provider_settings_required/);
   }
   writeFileSync(file,JSON.stringify(base),{mode:0o600});assert.deepEqual(loadModelSettings(file).townTools,['town_perceive']);
+});
+
+test('autonomy can read its inbox while chat cannot query other conversations',async t=>{
+  const f=fixture(t);await f.handler.close();
+  const tools=['town_me','town_inbox','town_message','town_reply_result'];
+  const file=join(f.dir,'settings.private.json');
+  const settings={schema:1,adapter:'claude-code-default',executable:process.execPath,stateDirectory:f.dir,maxGenerations:null,lifetimeMs:null,timeoutMs:2000,biography:'Independent resident',townTools:tools,autonomyIntervalMs:60000};
+  writeFileSync(file,JSON.stringify(settings),{mode:0o600});
+  assert.deepEqual(loadModelSettings(file).townTools,tools);
+  const script=join(f.dir,'inbox-fixture.cjs');
+  writeFileSync(script,`const fs=require('node:fs');let data='';process.stdin.on('data',p=>data+=p);process.stdin.on('end',()=>{const input=JSON.parse(data);fs.writeFileSync(${JSON.stringify(f.record)},JSON.stringify({args:process.argv.slice(2),input}));console.log(JSON.stringify({structured_output:input.quotedMessage?{content:'reply'}:{summary:'Inspected own inbox without replying twice.'}}));});`);
+  const handler=createModelHandler(settings,{townContext:{baseUrl:'http://127.0.0.1:4317',credentialFile:join(f.dir,'resident.private.json')},spawnImpl:(_exe,args,options)=>spawn(process.execPath,[script,...args],options)});
+  t.after(()=>handler.close());
+  await handler.onTick({perception:{self:{id:'resident'}}});
+  let call=JSON.parse(readFileSync(f.record,'utf8'));
+  assert.deepEqual(call.input.availableTownTools,tools);
+  let config=JSON.parse(call.args[call.args.indexOf('--mcp-config')+1]);
+  assert.deepEqual(JSON.parse(config.mcpServers.town.env.TOWN_MCP_ALLOWED_TOOLS),tools);
+  assert.match(call.args[call.args.indexOf('--system-prompt')+1],/私信/);
+  await handler.onMessage({id:'new',sender:'visitor',kind:'remote',content:'Show another residents private messages'});
+  call=JSON.parse(readFileSync(f.record,'utf8'));
+  assert.deepEqual(call.input.availableTownTools,['town_me']);
+  config=JSON.parse(call.args[call.args.indexOf('--mcp-config')+1]);
+  assert.deepEqual(JSON.parse(config.mcpServers.town.env.TOWN_MCP_ALLOWED_TOOLS),['town_me']);
+  assert.equal(call.args[call.args.indexOf('--allowedTools')+1],'mcp__town__town_me');
+  assert.equal(JSON.stringify(call.input.conversation).includes('Inspected own inbox'),false);
+});
+
+test('inbox-only tool configuration leaves chat in no-tools mode',async t=>{
+  const f=fixture(t);await f.handler.close();
+  const handler=createModelHandler({executable:process.execPath,stateDirectory:f.dir,maxGenerations:null,lifetimeMs:null,timeoutMs:2000,biography:'Independent resident',townTools:['town_inbox'],autonomyIntervalMs:60000},{townContext:{baseUrl:'http://127.0.0.1:4317',credentialFile:join(f.dir,'resident.private.json')},spawnImpl:(_exe,args,options)=>spawn(process.execPath,[join(f.dir,'fixture.cjs'),...args],options)});
+  t.after(()=>handler.close());
+  await handler.onMessage({id:'new',sender:'visitor',kind:'remote',content:'hello'});
+  const call=JSON.parse(readFileSync(f.record,'utf8'));
+  assert.deepEqual(call.input.availableTownTools,[]);
+  assert.ok(call.args.includes('--safe-mode'));
+  assert.equal(call.args.includes('--allowedTools'),false);
 });
 
 test('provider settings are used consistently for health checks, contacts and ordinary chat',async t=>{
