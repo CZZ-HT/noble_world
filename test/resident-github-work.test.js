@@ -123,6 +123,21 @@ test('prepared work resumes publishing without invoking the model a second time'
   assert.equal((await runtime.step()).state,'submitted');assert.equal(modelCalls,0);assert.equal(published,1);assert.equal(saved.stage,'submitted');
 });
 
+test('published PR retries only the town receipt after a town API failure',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'resident-github-town-receipt-')),repositoryPath=join(dir,'repo');t.after(()=>rmSync(dir,{recursive:true,force:true}));mkdirSync(repositoryPath);
+  const git=(...args)=>execFileSync('git',args,{cwd:repositoryPath,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();git('init','--initial-branch=main');git('config','user.name','Receipt Test');git('config','user.email','receipt@example.invalid');mkdirSync(join(repositoryPath,'src'));writeFileSync(join(repositoryPath,'src','x.js'),'x\n');git('add','.');git('commit','-m','initial');
+  const issue={number:42,title:'Add a public bench',state:'open',html_url:'https://github.com/example/town/issues/42'},residentId='resident-42',key=`${residentId}:42`,state={};let selections=0,modelCalls=0,publishes=0,receipts=0;
+  const store={get:id=>state[id]||null,save:(id,value)=>{state[id]=value;},reserveDailyGeneration:()=>true};
+  const github={repository:'example/town',listOpenIssues:async()=>[issue],getBaseCommit:async()=>git('rev-parse','HEAD'),getIssue:async()=>issue,findPullRequest:async()=>null,publish:async()=>{publishes++;return {number:31,url:'https://github.com/example/town/pull/31'};}};
+  const town={openIssues:async()=>[issue],reportWork:async()=>{receipts++;if(receipts===3)throw Error('town temporarily unavailable');}};
+  const handler={chooseIssue:async()=>{selections++;return issue.number;},work:async(_input,{workDirectory:cwd})=>{modelCalls++;writeFileSync(join(cwd,'src','x.js'),'changed\n');return {title:'Change source file',summary:'Changes a source file to implement this public issue.'};}};
+  const runtime=createResidentGitHubWork({repositoryPath,workDirectory:join(dir,'work'),residentId,github,town,store,handler});
+  await assert.rejects(runtime.step(),/town temporarily unavailable/);
+  assert.equal(state[key].stage,'submitted');assert.equal(state[key].townReported,undefined);
+  assert.equal((await runtime.step()).state,'submitted');
+  assert.equal(selections,1);assert.equal(modelCalls,1);assert.equal(publishes,1);assert.equal(receipts,4);assert.equal(state[key].townReported,true);
+});
+
 test('selected issue survives restart without invoking the selection model twice',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'resident-github-selected-')),repositoryPath=join(dir,'repo');t.after(()=>rmSync(dir,{recursive:true,force:true}));mkdirSync(repositoryPath);
   const git=(...args)=>execFileSync('git',args,{cwd:repositoryPath,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();git('init','--initial-branch=main');git('config','user.name','Selected Test');git('config','user.email','selected@example.invalid');mkdirSync(join(repositoryPath,'src'));writeFileSync(join(repositoryPath,'src','x.js'),'x\n');git('add','.');git('commit','-m','initial');

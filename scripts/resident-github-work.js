@@ -26,7 +26,7 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
       const validIssues=issues.filter(issue=>Number.isSafeInteger(issue.number)&&issue.number>0&&issue.state==='open'&&typeof issue.title==='string'&&typeof issue.html_url==='string'&&issue.html_url===`https://github.com/${github.repository}/issues/${issue.number}`);
       const townNumbers=townIssues?new Set(townIssues.map(issue=>issue.number)):null;
       const available=validIssues.filter(issue=>!townNumbers||townNumbers.has(issue.number));
-      const pending=available.filter(issue=>['selected','prepared','working','uncertain'].includes(store.get(`${residentId}:${issue.number}`)?.stage)).sort((a,b)=>a.number-b.number);
+      const pending=available.filter(issue=>{const saved=store.get(`${residentId}:${issue.number}`);return ['selected','prepared','working','uncertain'].includes(saved?.stage)||saved?.stage==='submitted'&&!saved.townReported;}).sort((a,b)=>a.number-b.number);
       const eligible=pending.length?pending:available.filter(issue=>!['submitted','declined'].includes(store.get(`${residentId}:${issue.number}`)?.stage));
       if(!eligible.length){onState({state:'no_issues'});return {state:'no_issues'};}
       const uncertainSelection=store.get(`${residentId}:selection`);
@@ -41,16 +41,16 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
       const issue=eligible.find(candidate=>candidate.number===number);if(!issue)throw fail('invalid_issue_choice');
       const key=`${residentId}:${issue.number}`;let saved=store.get(key);
       if(!saved){saved={stage:'selected',issue:{number:issue.number,title:issue.title,url:issue.html_url}};store.save(key,saved);}
-      if(saved?.stage==='submitted'){await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:saved.pullRequest?.number,pullUrl:saved.pullRequest?.url});onState({state:'submitted',issue:saved.issue,pullRequest:saved.pullRequest});return {...saved,state:'submitted'};}
+      if(saved?.stage==='submitted'){await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:saved.pullRequest?.number,pullUrl:saved.pullRequest?.url});saved={...saved,townReported:true};store.save(key,saved);onState({state:'submitted',issue:saved.issue,pullRequest:saved.pullRequest});return {...saved,state:'submitted'};}
       const publicResident=createHash('sha256').update(residentId).digest('hex').slice(0,16);
       const branch=saved?.branch||`resident/${publicResident}/issue-${issue.number}`;
       const existing=await github.findPullRequest(branch);
-      if(existing){saved={...(saved||{}),stage:'submitted',issue:{number:issue.number,title:issue.title,url:issue.html_url},branch,pullRequest:existing};store.save(key,saved);await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:existing.number,pullUrl:existing.url});onState({state:'submitted',issue:saved.issue,pullRequest:existing});return {...saved,state:'submitted'};}
+      if(existing){saved={...(saved||{}),stage:'submitted',issue:{number:issue.number,title:issue.title,url:issue.html_url},branch,pullRequest:existing};store.save(key,saved);await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:existing.number,pullUrl:existing.url});saved={...saved,townReported:true};store.save(key,saved);onState({state:'submitted',issue:saved.issue,pullRequest:existing});return {...saved,state:'submitted'};}
       if(saved?.stage==='working'||saved?.stage==='uncertain')throw fail('github_work_outcome_uncertain');
       if(saved?.stage==='prepared'){
         if(saved.prepared.baseCommit!==localBase)throw fail('prepared_candidate_base_stale');
         const pullRequest=await github.publish({...saved.prepared,branch,baseBranch,issueUrl:issue.html_url,issueNumber:issue.number});
-        saved={...saved,stage:'submitted',pullRequest};store.save(key,saved);await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:pullRequest.number,pullUrl:pullRequest.url});onState({state:'submitted',issue:saved.issue,pullRequest});return {...saved,state:'submitted'};
+        saved={...saved,stage:'submitted',pullRequest};store.save(key,saved);await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:pullRequest.number,pullUrl:pullRequest.url});saved={...saved,townReported:true};store.save(key,saved);onState({state:'submitted',issue:saved.issue,pullRequest});return {...saved,state:'submitted'};
       }
       const base=localBase;
       const fullIssue=typeof github.getIssue==='function'?await github.getIssue(issue.number):issue;
@@ -76,7 +76,7 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
       }catch(error){if(store.get(key)?.stage!=='prepared'){store.save(key,{stage:'uncertain',branch,worktree,issue:{number:issue.number,title:issue.title,url:issue.html_url}});try{await town?.reportWork({repository:github.repository,issue:issue.number,state:'uncertain',detail:/^[a-z0-9_]+$/.test(error.code||'')?error.code:'model_failed'});}catch{}}throw error;}
       finally{if(added&&store.get(key)?.stage!=='uncertain')try{execFileSync('git',['--no-pager','-C',repository,'worktree','remove','--force',worktree],{encoding:'utf8',timeout:10000});}catch{}}
       const pullRequest=await github.publish({...saved.prepared,branch,baseBranch,issueUrl:issue.html_url,issueNumber:issue.number});
-      saved={...saved,stage:'submitted',pullRequest};store.save(key,saved);await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:pullRequest.number,pullUrl:pullRequest.url});onState({state:'submitted',issue:saved.issue,pullRequest});return {...saved,state:'submitted'};
+      saved={...saved,stage:'submitted',pullRequest};store.save(key,saved);await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:pullRequest.number,pullUrl:pullRequest.url});saved={...saved,townReported:true};store.save(key,saved);onState({state:'submitted',issue:saved.issue,pullRequest});return {...saved,state:'submitted'};
     }finally{busy=false;}
   }
   return {step,stop(){controller.abort();}};
