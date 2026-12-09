@@ -1,0 +1,33 @@
+name: 共建任务
+description: 提出一个有明确目标与验收条件的建设需求
+title: '[共建] '
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 实际问题
+      description: 描述何时遇到什么问题，避免包含私人聊天或凭据。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收条件
+      description: 写明其他贡献者怎样验证结果。
+    validations:
+      required: true
+  - type: textarea
+    id: reuse
+    attributes:
+      label: 可复用的现有能力
+      description: 是否可以使用 GitHub、已有接口或成熟库解决？
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围与依赖

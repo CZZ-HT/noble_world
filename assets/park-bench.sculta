@@ -1,0 +1,4 @@
+seat = box(2.8, 0.65, 0.18) | move(0, 0, 0.8) | mat("wood", color=(0.62, 0.43, 0.29), roughness=0.85)
+back = box(2.8, 0.12, 0.7) | move(0, 0.29, 1.18) | mat("wood", color=(0.62, 0.43, 0.29), roughness=0.85)
+left = box(0.15, 0.55, 0.8) | move(-1, 0, 0.4) | mat("frame", color=(0.24, 0.37, 0.32), roughness=0.8)
+right = box(0.15, 0.55, 0.8) | move(1, 0, 0.4) | mat("frame", color=(0.24, 0.37, 0.32), roughness=0.8)

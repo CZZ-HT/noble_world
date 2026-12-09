@@ -1,0 +1,11 @@
+import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
+import {randomBytes} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {resolve} from 'node:path';
+const path=resolve('.local/civic.env');
+if(existsSync(path))throw new Error('市政配置已经存在，拒绝覆盖独立审核凭据');
+const branch=execFileSync('git',['branch','--show-current'],{encoding:'utf8'}).trim();
+if(!branch)throw new Error('请先选择明确的目标分支');
+mkdirSync('.local',{recursive:true,mode:0o700});
+writeFileSync(path,`WORLD_REPO_PATH=${JSON.stringify(process.cwd())}\nWORLD_TARGET_BRANCH=${branch}\nLUCY_REVIEW_TOKEN=${randomBytes(32).toString('base64url')}\n`,{mode:0o600,flag:'wx'});
+console.log('已生成 .local/civic.env（0600），只将审核凭据交予 Lucy，未输出凭据，未注资或审批。');

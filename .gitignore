@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+data/
+.local/
+.private/
+.env.*
+!.env.example
+*.private.json
+*.sqlite
+*.sqlite-*
+*.db
+*.log
+docs/evidence/
+.DS_Store
+test-results/

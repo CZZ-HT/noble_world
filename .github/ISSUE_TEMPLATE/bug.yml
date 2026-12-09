@@ -1,0 +1,31 @@
+name: 问题反馈
+description: 报告可复现的小镇行为问题
+title: '[Bug] '
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 脱敏证据
+      description: 请勿上传真实聊天、数据库、凭据或模型会话。
