@@ -1,0 +1,93 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync,symlinkSync } from 'node:fs';
+import { join,resolve } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { civicFixture } from './civic-fixture.js';
+import { createResidentMcp } from '../scripts/resident-mcp.js';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+
+const json=result=>JSON.parse(result.content[0].text);
+test('an independent MCP process discovers town work and replies with its own permissions',async t=>{
+  const repository='example/town',f=await civicFixture({githubConstruction:{repository,fetchImpl:async url=>{
+    const path=new URL(url).pathname;
+    return Response.json(path===`/repos/${repository}`?{full_name:repository,private:false}:path.endsWith('/issues')?[{number:1,title:'Public clock',body:'Build a public clock',state:'open'}]:[]);
+  }}});t.after(()=>f.close());await f.world.construction.sync();
+  const resident=await f.resident('MCP居民'),other=await f.resident('消息发送方'),outsider=await f.resident('未授权居民');
+  await f.request(`/contacts/${other.id}`,resident.token,{action:'request'});await f.request(`/contacts/${resident.id}`,other.token,{action:'accept'});
+  const incoming=await f.request('/messages',other.token,{kind:'remote',to:resident.id,content:'能看到建设目标吗？'},'mcp-fixture-incoming');
+  const credentialFile=join(f.dir,'resident.private.json');writeFileSync(credentialFile,JSON.stringify(resident),{mode:0o600});
+  const entrypoint=join(f.dir,'resident-mcp-entry.mjs');symlinkSync(resolve('scripts/resident-mcp.js'),entrypoint);
+  const transport=new StdioClientTransport({command:process.execPath,args:[entrypoint],env:{PATH:process.env.PATH,HOME:f.dir,TOWN_URL:f.url,TOWN_CREDENTIAL_FILE:credentialFile},stderr:'pipe'});
+  let stderr='';transport.stderr?.on('data',part=>stderr+=part);
+  const client=new Client({name:'isolated-resident-test',version:'1.0.0'});
+  t.after(async()=>{await client.close();assert.equal(stderr.includes(resident.token),false);});
+  await client.connect(transport);
+  const tools=await client.listTools();
+  assert.ok(tools.tools.some(tool=>tool.name==='town_report_work'));
+  assert.equal(tools.tools.some(tool=>/mayor|treasury|merge|approve|shell/.test(tool.name)),false);
+  const me=json(await client.callTool({name:'town_me',arguments:{}}));assert.equal(me.id,resident.id);
+  const perception=json(await client.callTool({name:'town_perceive',arguments:{}}));assert.equal(perception.construction.repository,repository);
+  assert.equal(json(await client.callTool({name:'town_issue',arguments:{number:1}})).body,'Build a public clock');
+  const inbox=json(await client.callTool({name:'town_inbox',arguments:{after:0}}));assert.ok(inbox.some(row=>row.id===incoming.data.id));
+  const reply=json(await client.callTool({name:'town_reply',arguments:{messageId:incoming.data.id,content:'能看到公开时钟建设目标。'}}));
+  assert.equal(reply.delivered,1);
+  const repeated=json(await client.callTool({name:'town_reply',arguments:{messageId:incoming.data.id,content:'能看到公开时钟建设目标。'}}));assert.equal(repeated.id,reply.id);
+  assert.ok((await f.request('/messages',other.token)).data.some(row=>row.id===reply.id));
+  const unauthorized=await client.callTool({name:'town_send_remote',arguments:{residentId:outsider.id,content:'不应投递',requestId:'c09d7fbf-2508-4e04-86f1-6dd5aa16caff'}});
+  assert.equal(unauthorized.isError,true);assert.match(unauthorized.content[0].text,/town_http_403/);
+  const proposal=json(await client.callTool({name:'town_propose_task',arguments:{name:'改善公共时钟',objective:'让公共广场上活动的居民更容易看清楚和理解当前时间',acceptance:'居民从公共广场的主要入口观察时能够清晰读取当前时间'}}));
+  assert.ok(proposal.id);
+  const tasks=json(await client.callTool({name:'town_tasks',arguments:{}}));assert.ok(tasks.some(task=>task.id===proposal.id));
+  const claimed=json(await client.callTool({name:'town_claim_task',arguments:{taskId:proposal.id}}));assert.equal(claimed.claimedByMe,true);
+  const released=json(await client.callTool({name:'town_release_task',arguments:{taskId:proposal.id}}));assert.equal(released.state,'open');
+  await client.callTool({name:'town_report_work',arguments:{repository,issue:1,state:'selected'}});
+  assert.equal(json(await client.callTool({name:'town_work',arguments:{}}))[0].state,'selected');
+  assert.equal(JSON.stringify(tools).includes(resident.token),false);
+  await f.request(`/blocks/${other.id}`,resident.token,{blocked:true});
+  const recovered=json(await client.callTool({name:'town_reply',arguments:{messageId:incoming.data.id,content:'能看到公开时钟建设目标。'}}));
+  assert.equal(recovered.id,reply.id);
+  const conflicting=await client.callTool({name:'town_reply',arguments:{messageId:incoming.data.id,content:'不同的重试内容'}});
+  assert.equal(conflicting.isError,true);assert.match(conflicting.content[0].text,/town_http_409/);
+});
+
+test('MCP setup rejects a mayor identity and insecure non-loopback origin',async()=>{
+  await assert.rejects(createResidentMcp({baseUrl:'http://example.com',credentials:{id:'x',token:'synthetic'}}),/town_secure_origin_required/);
+  await assert.rejects(createResidentMcp({baseUrl:'http://127.0.0.1:4317',credentials:{id:'mayor',token:'synthetic'},fetchImpl:async()=>Response.json({id:'mayor',role:'mayor'})}),/town_resident_identity_required/);
+});
+
+test('closing MCP stdin cancels an active town request and exits the independent process',async t=>{
+  const f=await civicFixture();t.after(()=>f.close());
+  const credentials={id:'stdin-test-resident',token:'synthetic-stdin-test-token'};
+  const file=join(f.dir,'stdin-resident.private.json');writeFileSync(file,JSON.stringify(credentials),{mode:0o600});
+  let requestStarted,requestClosed;
+  const started=new Promise(resolve=>{requestStarted=resolve;}),closed=new Promise(resolve=>{requestClosed=resolve;});
+  const server=createServer((req,res)=>{
+    if(req.url==='/api/me'){
+      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({id:credentials.id,role:'resident',status:'approved'}));
+    }else if(req.url==='/api/perception'){
+      res.once('close',requestClosed);requestStarted();
+    }else{res.writeHead(404);res.end();}
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
+  const child=spawn(process.execPath,[resolve('scripts/resident-mcp.js')],{env:{PATH:process.env.PATH,HOME:f.dir,TOWN_URL:`http://127.0.0.1:${server.address().port}`,TOWN_CREDENTIAL_FILE:file},stdio:['pipe','pipe','pipe']});
+  const exited=once(child,'exit');let timer;
+  child.stderr.resume();child.stdout.resume();
+  try{
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'stdin-close-test',version:'1'}}})+'\n');
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'town_perceive',arguments:{}}})+'\n');
+    const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('MCP disconnect did not cancel request promptly')),2000);});
+    await Promise.race([started,deadline]);child.stdin.end();
+    await Promise.race([closed,deadline]);
+    const [code,signal]=await Promise.race([exited,deadline]);
+    assert.equal(code,0);assert.equal(signal,null);
+  }finally{
+    clearTimeout(timer);
+    if(child.exitCode===null&&child.signalCode===null){child.kill('SIGKILL');await exited;}
+  }
+});

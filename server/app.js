@@ -24,7 +24,7 @@ export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoP
   const auth=(req,res,next)=>{try { req.person=world.auth(req.get('authorization')?.replace(/^Bearer /,'')); next(); } catch(e){next(e);} };
   const buckets=new Map();
   app.post('/api/applications',(req,res,next)=>{ const now=Date.now(), key=req.ip; const b=buckets.get(key)||{at:now,n:0}; if(now-b.at>60000){b.at=now;b.n=0;} b.n++;buckets.set(key,b); if(b.n>20)return res.status(429).json({error:'申请过于频繁'});next(); },wrap(req=>world.apply(req.body)));
-  app.get('/api/public',wrap(()=>({name:'小镇', rules:['居民必须由镇长亲自批准；批准前无身体。','私人交流仅参与者可读；镇长无默认阅读权。','免租一周；精确计时与后续价格待定，不自动扣费。','外部运行环境离线时不会冒充居民行动或回复。'], interfaces:['HTTP JSON','Authenticated SSE'], mcp:false,syntheticRuntimeAllowed})));
+  app.get('/api/public',wrap(()=>({name:'小镇', rules:['居民必须由镇长亲自批准；批准前无身体。','私人交流仅参与者可读；镇长无默认阅读权。','免租一周；精确计时与后续价格待定，不自动扣费。','外部运行环境离线时不会冒充居民行动或回复。'], interfaces:['HTTP JSON','Authenticated SSE'], mcp:false,clientAdapters:{mcp:{transport:'stdio',entrypoint:'scripts/resident-mcp.js'}},syntheticRuntimeAllowed})));
   app.get('/api/world',wrap(()=>world.state(null)));
   app.get('/api/activity',wrap(req=>world.civic.activity(Number(req.query.limit||30))));
   app.get('/api/construction',wrap(()=>world.construction?world.construction.summary():{enabled:false,repository:null,url:null,issues:[],pullRequests:[],sourceStatus:'disabled',deploymentStatus:'not_tracked',rewardStatus:'not_linked'}));
