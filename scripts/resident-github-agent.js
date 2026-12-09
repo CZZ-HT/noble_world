@@ -29,7 +29,7 @@ export async function startResidentGitHubAgent(configPath=process.env.TOWN_GITHU
     const lockPath=`${config.stateFile}.lock.sqlite`;try{const stat=lstatSync(lockPath);if(!stat.isFile()||(stat.mode&0o077))throw Error('protected_lock_required');}catch(error){if(error.code!=='ENOENT')throw error;}
     lock=new DatabaseSync(lockPath);chmodSync(lockPath,0o600);lock.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
     const selectionDirectory=resolve(workDirectory,'selection');mkdirSync(selectionDirectory,{recursive:true,mode:0o700});
-    const handler=createResidentGitHubHandler({executable:config.modelExecutable,selectionDirectory,biography:config.biography||'',timeoutMs:config.timeoutMs||90000});
+    const handler=createResidentGitHubHandler({executable:config.modelExecutable,selectionDirectory,modelSettingsFile:config.modelSettingsFile??null,biography:config.biography||'',timeoutMs:config.timeoutMs||90000});
     const github=createGitHubRestClient({repository:config.repository,headRepository:config.headRepository,token:process.env.GITHUB_TOKEN});
     const beforeWork=async()=>{const identity=await github.verifyAccess(config.expectedLogin);console.log(JSON.stringify({state:'github_identity_verified',...identity}));};
     worker=createResidentGitHubWork({repositoryPath:config.repositoryPath,baseBranch:config.baseBranch||'main',workDirectory,residentId:config.residentId,github,handler,store,town,beforeWork,dailyGenerationLimit:config.dailyGenerationLimit||10,onState:state=>console.log(JSON.stringify(state))});
