@@ -50,7 +50,34 @@ test('a persisted in-flight selection stops new model decisions after restart',a
   assert.equal(store.generationCount(),0);
 });
 
-function candidateFixture({state='open',merged=false,author='fork',tree='candidate-tree',parent='base-sha',head='candidate-sha',losePost=false,baseBranch='main',truncated=false,extraFile=false,mode='100644',existing=true}={}){
+test('an old split selection commit is finalized from its saved result after restart',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'town-selection-outcome-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const path=join(dir,'work.sqlite'),identity='example/town:resident-42';
+  let store=workStore(path,identity);
+  store.save('resident-42:selection',{stage:'selecting',issueNumbers:[42]});
+  store.save('resident-42:42',{stage:'submitted',townReported:true,issue:{number:42}});store.close();
+  store=workStore(path,identity);t.after(()=>store.close());let choices=0;
+  const issue={number:43,title:'Another public need',state:'open',html_url:'https://github.com/example/town/issues/43'};
+  const worker=createResidentGitHubWork({repositoryPath:process.cwd(),workDirectory:join(dir,'trees'),residentId:'resident-42',store,
+    github:{repository:'example/town',listOpenIssues:async()=>[issue],findPullRequest:async()=>null,publish:async()=>assert.fail('must not publish')},
+    handler:{chooseIssue:async()=>{choices++;return null;},work:async()=>assert.fail('declined work must not execute')}});
+  t.after(()=>worker.stop());
+  assert.equal((await worker.step()).state,'declined');assert.equal(choices,1);
+  assert.equal(store.get('resident-42:selection').stage,'selection_done');
+});
+
+test('selection outcomes and completion marker commit atomically',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'town-selection-atomic-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const store=workStore(join(dir,'work.sqlite'),'synthetic-identity');t.after(()=>store.close());
+  store.save('selection',{stage:'selecting'});
+  const invalid={};invalid.circular=invalid;
+  assert.throws(()=>store.saveMany([['issue-42',{stage:'selected'}],['selection',invalid]]),/circular/i);
+  assert.equal(store.get('issue-42'),null);assert.equal(store.get('selection').stage,'selecting');
+  store.saveMany([['issue-42',{stage:'selected'}],['selection',{stage:'selection_done'}]]);
+  assert.equal(store.get('issue-42').stage,'selected');assert.equal(store.get('selection').stage,'selection_done');
+});
+
+function candidateFixture({state='open',merged=false,author='fork',tree='candidate-tree',parent='base-sha',head='candidate-sha',losePost=false,baseBranch='main',truncated=false,extraFile=false,emptyDirectory=false,mode='100644',existing=true}={}){
   const branch='resident/opaque/issue-42',calls=[];
   const pull={number:17,html_url:'https://github.com/upstream/town/pull/17',state,merged_at:merged?'2026-12-09T00:00:00Z':null,user:{login:author},head:{ref:branch,sha:head,repo:{full_name:'fork/town'}},base:{ref:baseBranch,repo:{full_name:'upstream/town',default_branch:'main'}}};
   let posted=false;
@@ -67,8 +94,9 @@ function candidateFixture({state='open',merged=false,author='fork',tree='candida
       const treeSha=parsed.pathname.split('/').at(-1),bytes=Buffer.from('export const clock = true;\n');
       const unchanged={path:'README.md',mode:'100644',type:'blob',sha:'unchanged-readme'};
       const changed={path:'src/clock.js',mode,type:'blob',sha:createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')};
-      const entries=treeSha==='base-tree'?[unchanged]:[unchanged,treeSha==='candidate-tree'?changed:{...changed,sha:'wrong-blob'}];
+      const entries=treeSha==='base-tree'?[unchanged]:[unchanged,{path:'src',mode:'040000',type:'tree',sha:'src-tree'},treeSha==='candidate-tree'?changed:{...changed,sha:'wrong-blob'}];
       if(extraFile&&treeSha!=='base-tree')entries.push({path:'src/unrelated.js',mode:'100644',type:'blob',sha:'unrelated-blob'});
+      if(emptyDirectory&&treeSha!=='base-tree')entries.push({path:'unprepared',mode:'040000',type:'tree',sha:'empty-tree'});
       return Response.json({sha:treeSha,truncated,tree:entries});
     }
     if(parsed.pathname==='/repos/fork/town/git/blobs')return Response.json({sha:'new-blob'});
@@ -103,7 +131,7 @@ test('exact matching PR is reused for the configured non-default target branch',
   assert.ok(f.calls.every(call=>call.method==='GET'));
 });
 
-for(const options of [{truncated:true},{extraFile:true},{mode:'100755'}]){
+for(const options of [{truncated:true},{extraFile:true},{emptyDirectory:true},{mode:'100755'}]){
   test(`read-only reconciliation rejects ${Object.keys(options)[0]}`,async()=>{
     const f=candidateFixture(options);
     await assert.rejects(f.github.reconcilePullRequest(f.change),/github_(candidate_tree_unavailable|pull_candidate_mismatch)/);

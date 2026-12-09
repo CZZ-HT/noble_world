@@ -43,7 +43,7 @@ test('GitHub REST adapter pushes to the resident fork and links a PR to the conf
     if(path==='/repos/fork/town/git/trees/tree-base')return json({sha:'tree-base',truncated:false,tree:[]});
     if(path==='/repos/fork/town/git/trees/tree-new'){
       const bytes=Buffer.from('export const bench = true;\n'),sha=createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-      return json({sha:'tree-new',truncated:false,tree:[{path:'src/bench.js',mode:'100644',type:'blob',sha}]});
+      return json({sha:'tree-new',truncated:false,tree:[{path:'src',mode:'040000',type:'tree',sha:'src-tree'},{path:'src/bench.js',mode:'100644',type:'blob',sha}]});
     }
     if(path==='/repos/fork/town/git/blobs')return json({sha:'blob-new'});
     if(path==='/repos/fork/town/git/trees')return json({sha:'tree-new'});

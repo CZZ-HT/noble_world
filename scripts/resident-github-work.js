@@ -33,6 +33,11 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
         }
       }
       if(beforeWork)await beforeWork();else await github.verifyAccess?.();
+      const selectionKey=`${residentId}:selection`,selection=store.get(selectionKey);
+      if(selection?.stage==='selecting'&&Array.isArray(selection.issueNumbers)){
+        const decisions=selection.issueNumbers.map(number=>store.get(`${residentId}:${number}`));
+        if(decisions.some(saved=>['selected','prepared','working','uncertain','submitted'].includes(saved?.stage))||decisions.length&&decisions.every(saved=>saved?.stage==='declined'))store.save(selectionKey,{stage:'selection_done'});
+      }
       if(typeof store.entries==='function'&&typeof github.reconcilePullRequest==='function'){
         for(const [key,saved] of store.entries()){
           if(!key.startsWith(`${residentId}:`)||saved?.stage!=='prepared')continue;
@@ -73,11 +78,13 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
         store.save(selectionKey,{stage:'selecting',issueNumbers});
         try{
           number=await handler.chooseIssue(eligible.map(({number,title,html_url,labels})=>({number,title,url:html_url,labels})),{signal:controller.signal});
+          const outcomes=[];
           if(number!==null){
             const chosen=eligible.find(issue=>issue.number===number);if(!chosen)throw fail('invalid_issue_choice');
-            store.save(`${residentId}:${number}`,{stage:'selected',issue:{number,title:chosen.title,url:chosen.html_url}});
-          }else for(const issue of eligible)store.save(`${residentId}:${issue.number}`,{stage:'declined',issue:{number:issue.number,title:issue.title,url:issue.html_url}});
-          store.save(selectionKey,{stage:'selection_done'});
+            outcomes.push([`${residentId}:${number}`,{stage:'selected',issue:{number,title:chosen.title,url:chosen.html_url}}]);
+          }else for(const issue of eligible)outcomes.push([`${residentId}:${issue.number}`,{stage:'declined',issue:{number:issue.number,title:issue.title,url:issue.html_url}}]);
+          outcomes.push([selectionKey,{stage:'selection_done'}]);
+          if(typeof store.saveMany==='function')store.saveMany(outcomes);else for(const [key,value] of outcomes)store.save(key,value);
         }catch(error){store.save(selectionKey,{stage:'selection_uncertain',issueNumbers});throw error;}
       }
       if(number===null){for(const issue of eligible)store.save(`${residentId}:${issue.number}`,{stage:'declined',issue:{number:issue.number,title:issue.title,url:issue.html_url}});onState({state:'declined'});return {state:'declined'};}
@@ -144,13 +151,16 @@ export function createGitHubRestClient({repository,headRepository=repository,tok
   async function readTree(sha){
     const result=await request(headRepository,`git/trees/${sha}?recursive=1`);
     if(result?.sha!==sha||result.truncated!==false||!Array.isArray(result.tree))throw fail('github_candidate_tree_unavailable');
-    const files=new Map(),paths=new Set();
+    const files=new Map(),directories=new Set(),paths=new Set();
     for(const entry of result.tree){
       if(typeof entry.path!=='string'||!entry.path||paths.has(entry.path)||typeof entry.mode!=='string'||typeof entry.sha!=='string'||!['tree','blob','commit'].includes(entry.type))throw fail('github_candidate_tree_unavailable');
       paths.add(entry.path);
-      if(entry.type!=='tree')files.set(entry.path,{mode:entry.mode,type:entry.type,sha:entry.sha});
+      if(entry.type==='tree'){
+        if(entry.mode!=='040000')throw fail('github_candidate_tree_unavailable');
+        directories.add(entry.path);
+      }else files.set(entry.path,{mode:entry.mode,type:entry.type,sha:entry.sha});
     }
-    return files;
+    return {files,directories};
   }
   async function verifyExistingCandidate(pull,{baseCommit,changes}){
     const candidate=await request(headRepository,`git/commits/${pull.headSha}`);
@@ -161,9 +171,11 @@ export function createGitHubRestClient({repository,headRepository=repository,tok
       if(!allowedPath(file.path)||changedPaths.has(file.path))throw fail('github_saved_candidate_invalid');
       changedPaths.add(file.path);
       const bytes=Buffer.isBuffer(file.content)?file.content:Buffer.from(file.content,'base64'),sha=createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-      expected.set(file.path,{mode:'100644',type:'blob',sha});
+      expected.files.set(file.path,{mode:'100644',type:'blob',sha});
+      const parts=file.path.split('/');parts.pop();
+      while(parts.length){expected.directories.add(parts.join('/'));parts.pop();}
     }
-    if(expected.size!==actual.size||[...expected].some(([path,entry])=>{const found=actual.get(path);return !found||found.mode!==entry.mode||found.type!==entry.type||found.sha!==entry.sha;}))throw fail('github_pull_candidate_mismatch');
+    if(expected.directories.size!==actual.directories.size||[...expected.directories].some(path=>!actual.directories.has(path))||expected.files.size!==actual.files.size||[...expected.files].some(([path,entry])=>{const found=actual.files.get(path);return !found||found.mode!==entry.mode||found.type!==entry.type||found.sha!==entry.sha;}))throw fail('github_pull_candidate_mismatch');
     return {...pull,commit:pull.headSha};
   }
   const client={repository,headRepository,
