@@ -9,6 +9,7 @@ import { createResidentMcp } from '../scripts/resident-mcp.js';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { openActionJournal } from '../scripts/resident-action-journal.js';
 
 const json=result=>JSON.parse(result.content[0].text);
 test('an independent MCP process discovers town work and replies with its own permissions',async t=>{
@@ -20,8 +21,9 @@ test('an independent MCP process discovers town work and replies with its own pe
   await f.request(`/contacts/${other.id}`,resident.token,{action:'request'});await f.request(`/contacts/${resident.id}`,other.token,{action:'accept'});
   const incoming=await f.request('/messages',other.token,{kind:'remote',to:resident.id,content:'能看到建设目标吗？'},'mcp-fixture-incoming');
   const credentialFile=join(f.dir,'resident.private.json');writeFileSync(credentialFile,JSON.stringify(resident),{mode:0o600});
+  const journalFile=join(f.dir,'actions.sqlite'),actionRun='fixture:1:autonomy';
   const entrypoint=join(f.dir,'resident-mcp-entry.mjs');symlinkSync(resolve('scripts/resident-mcp.js'),entrypoint);
-  const transport=new StdioClientTransport({command:process.execPath,args:[entrypoint],env:{PATH:process.env.PATH,HOME:f.dir,TOWN_URL:f.url,TOWN_CREDENTIAL_FILE:credentialFile},stderr:'pipe'});
+  const transport=new StdioClientTransport({command:process.execPath,args:[entrypoint],env:{PATH:process.env.PATH,HOME:f.dir,TOWN_URL:f.url,TOWN_CREDENTIAL_FILE:credentialFile,TOWN_ACTION_JOURNAL:journalFile,TOWN_ACTION_RUN:actionRun},stderr:'pipe'});
   let stderr='';transport.stderr?.on('data',part=>stderr+=part);
   const client=new Client({name:'isolated-resident-test',version:'1.0.0'});
   t.after(async()=>{await client.close();assert.equal(stderr.includes(resident.token),false);});
@@ -52,6 +54,30 @@ test('an independent MCP process discovers town work and replies with its own pe
   assert.equal(recovered.id,reply.id);
   const conflicting=await client.callTool({name:'town_reply',arguments:{messageId:incoming.data.id,content:'不同的重试内容'}});
   assert.equal(conflicting.isError,true);assert.match(conflicting.content[0].text,/town_http_409/);
+  const journal=openActionJournal(journalFile,`${f.url}:${resident.id}`);
+  try{
+    const actions=journal.list(actionRun);
+    assert.ok(actions.some(a=>a.tool==='town_propose_task'&&a.state==='succeeded'&&a.receipt.id===proposal.id));
+    assert.ok(actions.some(a=>a.tool==='town_reply'&&a.state==='succeeded'&&a.receipt.id===reply.id));
+    assert.ok(actions.some(a=>a.tool==='town_send_remote'&&a.state==='unknown'));
+    assert.equal(actions.some(a=>a.tool==='town_me'),false);
+    assert.equal(JSON.stringify(actions).includes('能看到公开时钟建设目标'),false);
+    assert.equal(JSON.stringify(actions).includes(resident.token),false);
+  }finally{journal.close();}
+});
+
+test('MCP never starts a mutation when the action journal cannot persist its start',async t=>{
+  const f=await civicFixture();t.after(()=>f.close());const resident=await f.resident();
+  let writes=0;
+  const server=await createResidentMcp({baseUrl:f.url,credentials:resident,actionRun:'turn:1',actionJournal:{track:()=>{throw Error('disk-full-private-path');}},fetchImpl:(url,options)=>{if(options.method==='POST')writes++;return fetch(url,options);}});
+  const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js');
+  const [clientTransport,serverTransport]=InMemoryTransport.createLinkedPair();
+  const client=new Client({name:'journal-failure',version:'1'});
+  t.after(async()=>{await client.close();await server.close();});
+  await server.connect(serverTransport);await client.connect(clientTransport);
+  const result=await client.callTool({name:'town_profile',arguments:{bio:'must not execute'}});
+  assert.equal(result.isError,true);assert.equal(writes,0);
+  assert.equal(JSON.stringify(result).includes('disk-full-private-path'),false);
 });
 
 test('MCP setup rejects a mayor identity and insecure non-loopback origin',async()=>{

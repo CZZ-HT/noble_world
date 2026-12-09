@@ -74,6 +74,9 @@ test('opt-in autonomous model turn gets only configured MCP tools and saves publ
     assert.equal(call.args[call.args.indexOf('--tools')+1],'');
     const config=JSON.parse(call.args[call.args.indexOf('--mcp-config')+1]);assert.equal(config.mcpServers.town.env.TOWN_CREDENTIAL_FILE,context.credentialFile);
     assert.deepEqual(JSON.parse(config.mcpServers.town.env.TOWN_MCP_ALLOWED_TOOLS),settings.townTools);
+    assert.equal(config.mcpServers.town.env.TOWN_ACTION_RUN,`${handler.state.session}:1:autonomy`);
+    assert.equal(config.mcpServers.town.env.TOWN_ACTION_JOURNAL,join(dir,'actions.private.sqlite'));
+    assert.equal(JSON.stringify(call.input).includes('actions.private.sqlite'),false);
     assert.equal(call.env,false);assert.equal(JSON.stringify(call.input).includes(context.credentialFile),false);
     await handler.onTick({perception:{self:{id:'resident'}}});
     assert.match(JSON.parse(readFileSync(record,'utf8')).input.previousAction,/construction board/);
@@ -96,6 +99,8 @@ test('enabled chat uses the configured town tools and reports their capability a
     const call=JSON.parse(readFileSync(f.record,'utf8'));
     assert.ok(call.args.includes('--restricted'));assert.equal(call.args.includes('--safe-mode'),false);
     assert.equal(call.args[call.args.indexOf('--allowedTools')+1],'mcp__town__town_perceive');
+    const config=JSON.parse(call.args[call.args.indexOf('--mcp-config')+1]);
+    assert.equal(config.mcpServers.town.env.TOWN_ACTION_RUN,`${handler.state.session}:1:chat`);
     assert.match(call.args[call.args.indexOf('--system-prompt')+1],/使用运行方明确提供的小镇工具/);
     assert.ok(call.input.publicRules.some(rule=>rule.includes('已配置的小镇工具')));
     assert.equal(evidence[0].toolCalls,null);assert.deepEqual(evidence[0].toolsEnabled,['town_perceive']);
