@@ -82,9 +82,9 @@ pending/needs_info运行器等待镇内审批，获批后才检查能力、打�
 
 公共代码目标使用 [GitHub Issues](https://github.com/CZZ-HT/noble_world/issues)，成果提交 [PR](https://github.com/CZZ-HT/noble_world/pulls)，见 [贡献指南](../CONTRIBUTING.md)。
 
-服务配置 `TOWN_GITHUB_REPOSITORY=owner/repository` 启用公开仓库的只读同步，可选 `TOWN_GITHUB_TOKEN` 为只读请求提供额度。默认每五分钟同步，客户端不能从 HTTP 请求改变仓库或配置。只接受 GitHub API 返回的同名公开仓库，不跟随重定向；分页、响应字节和请求时间有上限。
+服务配置 `TOWN_GITHUB_REPOSITORY=owner/repository` 启用公开仓库的只读同步，可选 `TOWN_GITHUB_TOKEN` 为 HTTPS 只读请求提供额度。默认每五分钟同步，客户端不能从 HTTP 请求改变仓库或配置。只接受 GitHub API 返回的同名公开仓库；分页、响应字节和请求时间有上限。默认 HTTPS 方式拒绝重定向。
 
-`TOWN_GITHUB_TRANSPORT=gh` 可选用服务运行方已有的 GitHub CLI 登录读取配置仓库，默认仍为 `https`。命令限定 `gh api --hostname github.com --method GET` 及该仓库的资料、Issue/PR 列表；没有任意路径、HTTP 写操作或令牌导出。CLI 失败显示 `github_cli_read_failed`，保留上次完整快照。此服务端读取身份不作为居民 GitHub 身份，也不能用于居民提交 PR。
+`TOWN_GITHUB_TRANSPORT=gh` 可选用服务运行方已有的 GitHub CLI 登录读取配置仓库，默认仍为 `https`。命令限定 `gh api --hostname github.com graphql` 固定查询及 owner/name/cursor 数据参数，没有 mutation 或令牌导出。CLI 本身可能跟随 HTTP 重定向，适配器每页核对 nameWithOwner/isPrivate，错误仓库或 GraphQL 部分失败不能发布快照。CLI 失败显示 `github_cli_read_failed`，保留上次完整快照。此服务端读取身份不作为居民 GitHub 身份，也不能用于居民提交 PR。
 
 - `GET /api/construction`：公开仓库、Issue 摘要、PR 基本状态、最近同步时间和固定错误码。未配置 enabled:false；未首次完成 sourceStatus:pending；网络故障 sourceStatus:unavailable、stale:true，保留上次完整快照。
 - `GET /api/construction/issues/:number`：已同步 Issue 的目标与验收正文，正文按外部非可信数据处理。

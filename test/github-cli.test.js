@@ -3,12 +3,21 @@ import assert from 'node:assert/strict';
 import { createGitHubCliFetch } from '../server/github-cli.js';
 import { civicFixture } from './civic-fixture.js';
 
-test('CLI sync uses fixed GitHub GET targets without exporting credentials',async()=>{
+const issue={number:1,title:'Clock',body:'Build a public clock',state:'OPEN',url:'https://github.com/example/town/issues/1'};
+function reply(args,{repository='example/town',privateRepository=false,issues=[issue],pulls=[],hasNextPage=false,endCursor=null}={}){
+  const query=args.find(arg=>arg.startsWith('query='));
+  const connection={nodes:query.includes(' issues(')?issues:pulls,pageInfo:{hasNextPage,endCursor}};
+  return JSON.stringify({data:{repository:{nameWithOwner:repository,isPrivate:privateRepository,...(query.includes(' issues(')?{issues:connection}:query.includes(' pullRequests(')?{pullRequests:connection}:{})}}});
+}
+
+test('CLI sync uses fixed GraphQL read queries without exporting credentials',async()=>{
   const calls=[],fetchImpl=createGitHubCliFetch({repository:'example/town',execFileImpl:(file,args,options,callback)=>{
-    calls.push({file,args,options});callback(null,'{"full_name":"example/town","private":false}');
+    calls.push({file,args,options});callback(null,reply(args));
   }});
   assert.equal((await (await fetchImpl('https://api.github.com/repos/example/town',{signal:new AbortController().signal})).json()).private,false);
-  assert.deepEqual(calls[0].args,['api','--hostname','github.com','--method','GET','repos/example/town']);
+  assert.deepEqual(calls[0].args.slice(0,4),['api','--hostname','github.com','graphql']);
+  assert.ok(calls[0].args.includes('owner=example'));assert.ok(calls[0].args.includes('name=town'));
+  assert.match(calls[0].args.find(arg=>arg.startsWith('query=')),/^query=query\(/);
   assert.equal(calls[0].file,'gh');assert.equal(calls[0].options.maxBuffer,2*1024*1024);
   assert.equal(calls[0].options.env.GITHUB_TOKEN,undefined);assert.equal(calls[0].options.env.GH_TOKEN,undefined);
   for(const [url,options] of [
@@ -19,24 +28,37 @@ test('CLI sync uses fixed GitHub GET targets without exporting credentials',asyn
   assert.equal(calls.length,1);
 });
 
-test('CLI failure and truncated output preserve last complete town snapshot',async t=>{
+test('CLI failure, wrong repository and incomplete output preserve last complete town snapshot',async t=>{
   let failure=null;const calls=[];
   const fetchImpl=createGitHubCliFetch({repository:'example/town',execFileImpl:(_file,args,options,callback)=>{
-    calls.push(args.at(-1));assert.ok(options.signal);
+    calls.push(args);assert.ok(options.signal);
     if(failure==='exit')return callback(Error('private CLI error output and secret'));
     if(failure==='json')return callback(null,'{"truncated":');
-    const endpoint=args.at(-1);
-    callback(null,JSON.stringify(endpoint==='repos/example/town'?{full_name:'example/town',private:false}:endpoint.includes('/issues?')?[{number:1,title:'Clock',state:'open'}]:[]));
+    callback(null,reply(args,{repository:failure==='repository'?'other/town':'example/town',privateRepository:failure==='private',hasNextPage:failure==='page',endCursor:'next'}));
   }});
   const f=await civicFixture({githubConstruction:{repository:'example/town',fetchImpl}});t.after(()=>f.close());
   const good=await f.world.construction.sync();assert.equal(good.sourceStatus,'synced');
-  for(const mode of ['exit','json']){
+  for(const mode of ['exit','json','repository','private','page']){
     failure=mode;const bad=await f.world.construction.sync();
     assert.equal(bad.sourceStatus,'unavailable');assert.deepEqual(bad.issues,good.issues);
-    assert.equal(bad.error,mode==='exit'?'github_cli_read_failed':'github_sync_failed');
+    assert.equal(bad.error,mode==='exit'?'github_cli_read_failed':mode==='json'?'github_sync_failed':mode==='page'?'github_cli_page_invalid':'github_cli_repository_mismatch');
     assert.equal(JSON.stringify(bad).includes('secret'),false);
   }
   assert.ok(calls.length>=5);
+});
+
+test('CLI cursor pagination is ordered, bounded and resets for each sync',async()=>{
+  const calls=[],fetchImpl=createGitHubCliFetch({repository:'example/town',execFileImpl:(_file,args,_options,callback)=>{
+    calls.push(args);const first=args.includes('cursor=null');
+    callback(null,reply(args,{issues:first?Array.from({length:100},(_,i)=>({...issue,number:i+1})):[{...issue,number:101}],hasNextPage:first,endCursor:first?'cursor-first':null}));
+  }});
+  const endpoint='https://api.github.com/repos/example/town/issues?per_page=100&page=';
+  await assert.rejects(fetchImpl(endpoint+'2'),/github_cli_page_missing/);
+  assert.equal((await (await fetchImpl(endpoint+'1')).json()).length,100);
+  assert.equal((await (await fetchImpl(endpoint+'2')).json())[0].number,101);
+  assert.ok(calls[1].includes('cursor=cursor-first'));
+  assert.deepEqual(await (await fetchImpl(endpoint+'3')).json(),[]);
+  await fetchImpl(endpoint+'1');assert.ok(calls[2].includes('cursor=null'));
 });
 
 test('CLI sync cancellation is forwarded and an already aborted call never starts a process',async()=>{

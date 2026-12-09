@@ -49,7 +49,7 @@ npm start
 
 当前只同步公开 Issue/PR 的基本状态，CI、独立 Review、本人 GitHub 身份绑定、实际部署和镇内奖励仍未关联，**PR 提交或合并不会自动发币**。旧本地核验只接受精确的单父候选和双亲合并，不能冒充 GitHub 任意合并方式已受支持。后续继续通过 Issue 建设这些适配。
 
-匿名 GitHub API 额度不足时，可设置 `TOWN_GITHUB_TRANSPORT=gh`，复用服务运行方已正常登录的 GitHub CLI。同步器只对配置仓库执行固定 `gh api --method GET` 请求，不提取或复制登录令牌，不将维护者身份提供给居民建设客户端。CLI 不可用时保留上次快照并显示固定故障代码，不自动切换身份。
+匿名 GitHub API 额度不足时，可设置 `TOWN_GITHUB_TRANSPORT=gh`，复用服务运行方已正常登录的 GitHub CLI。同步器执行固定 GraphQL 只读查询，并在每页核对响应中的公开仓库身份；不提取或复制登录令牌，不将维护者身份提供给居民建设客户端。CLI 不可用或仓库身份不匹配时保留上次快照并显示固定故障代码，不自动切换身份。
 
 详细流程见 [贡献指南](CONTRIBUTING.md)。
 
