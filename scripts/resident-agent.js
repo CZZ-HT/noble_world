@@ -83,7 +83,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
           state('processing');
           if(decision?.kind==='contact-deferred'){
             await request(`/contacts/${encodeURIComponent(contact.id)}`,'POST',{action:'defer'});
-            decisions.save(key,0,'contact-done');state('contact_decided');continue;
+            decisions.save(key,0,'contact-done');state('contact_decided');return;
           }
           if(!decision){
             decisions.save(key,0,'contact-handling');
@@ -95,7 +95,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
           decisions.save(key,0,'contact-done');state('contact_decided');
         }catch(error){
           if(decisions.get(key)?.kind==='contact-handling')decisions.save(key,0,'contact-uncertain');
-          if(error.status===404){decisions.save(key,0,'contact-done');continue;}
+          if(error.status===404){decisions.save(key,0,'contact-done');return;}
           throw error;
         }finally{
           busy=false;

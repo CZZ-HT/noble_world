@@ -217,3 +217,26 @@ test('a queued chat retains its full model deadline after a long autonomous turn
   await until(()=>f.decisions.get(input.id)?.kind==='no-reply');
   assert.equal(messages,1);assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-done');await runtime.stop();
 });
+
+test('a queued chat runs between recovery of legacy deferred contacts',async t=>{
+  const f=await fixture(t);let recovering=false,contactsBeforeChat=0,messages=0;
+  const people=[];
+  for(let index=0;index<16;index++){
+    const person=f.world.apply({name:`测试联系人${index}`,bio:'synthetic',origin:'test',reason:'test',plan:'test',acceptRules:true});
+    f.world.decide(f.world.person('mayor'),person.id,{status:'approved'});
+    f.world.contact(f.world.auth(person.token),f.b.id,'request');
+    f.decisions.save(`contact:${person.id}:${f.b.id}`,0,'contact-deferred');people.push(person.id);
+  }
+  const fetchImpl=async(url,options)=>{
+    const response=await fetch(url,options);
+    if(options.method==='POST'&&people.some(id=>url.pathname===`/api/contacts/${id}`)){
+      if(!messages)contactsBeforeChat++;recovering=true;await wait(40);
+    }
+    return response;
+  };
+  const runtime=f.start({ready:async()=>true,onContactRequest:async()=>assert.fail('saved decisions must not call the model'),onMessage:async()=>{messages++;return null;}},
+    {contactIntervalMs:10,handlerTimeoutMs:200,requestTimeoutMs:100,fetchImpl});
+  await until(()=>recovering);const message=f.send();
+  await until(()=>f.decisions.get(message.id)?.kind==='no-reply');
+  assert.equal(messages,1);assert.equal(contactsBeforeChat,1);await runtime.stop();
+});
