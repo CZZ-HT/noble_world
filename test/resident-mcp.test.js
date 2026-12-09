@@ -34,6 +34,7 @@ test('an independent MCP process discovers town work and replies with its own pe
   const perception=json(await client.callTool({name:'town_perceive',arguments:{}}));assert.equal(perception.construction.repository,repository);
   assert.equal(json(await client.callTool({name:'town_issue',arguments:{number:1}})).body,'Build a public clock');
   const inbox=json(await client.callTool({name:'town_inbox',arguments:{after:0}}));assert.ok(inbox.some(row=>row.id===incoming.data.id));
+  const metadata=json(await client.callTool({name:'town_inbox_metadata',arguments:{after:0}}));assert.ok(metadata.some(row=>row.id===incoming.data.id));assert.equal(JSON.stringify(metadata).includes('能看到建设目标吗'),false);assert.equal(Object.hasOwn(metadata.find(row=>row.id===incoming.data.id),'content'),false);
   assert.equal(json(await client.callTool({name:'town_message',arguments:{messageId:incoming.data.id}})).id,incoming.data.id);
   assert.deepEqual(f.world.db.prepare('SELECT read_at FROM deliveries WHERE message=? AND recipient=?').get(incoming.data.id,resident.id),receiptBefore);
   assert.deepEqual(json(await client.callTool({name:'town_reply_result',arguments:{messageId:incoming.data.id}})),{id:null});
