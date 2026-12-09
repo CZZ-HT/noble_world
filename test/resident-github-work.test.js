@@ -38,6 +38,7 @@ test('GitHub REST adapter pushes to the resident fork and links a PR to the conf
     const json=value=>Response.json(value);
     if(path==='/repos/upstream/town/pulls'&&options.method==='GET')return json(state.pull?[state.pull]:[]);
     if(path==='/repos/fork/town/git/commits/base-sha')return json({sha:'base-sha',tree:{sha:'tree-base'}});
+    if(path==='/repos/fork/town/git/commits/commit-new')return json({sha:'commit-new',tree:{sha:'tree-new'},parents:[{sha:'base-sha'}]});
     if(path==='/repos/fork/town/git/blobs')return json({sha:'blob-new'});
     if(path==='/repos/fork/town/git/trees')return json({sha:'tree-new'});
     if(path==='/repos/fork/town/git/commits')return json({sha:'commit-new'});
@@ -45,7 +46,7 @@ test('GitHub REST adapter pushes to the resident fork and links a PR to the conf
     if(path==='/repos/fork/town/git/refs'&&options.method==='POST'){state.ref=body.sha;return json({ref:body.ref,object:{sha:body.sha}});}
     if(path==='/repos/upstream/town/pulls'&&options.method==='POST'){
       assert.equal(body.head,'fork:resident/abcdef0123456789/issue-42');assert.equal(body.base,'main');
-      state.pull={number:17,html_url:'https://github.com/upstream/town/pull/17',head:{ref:'resident/abcdef0123456789/issue-42',repo:{full_name:'fork/town'}},base:{ref:'main',repo:{full_name:'upstream/town',default_branch:'main'}},state:'open'};
+      state.pull={number:17,html_url:'https://github.com/upstream/town/pull/17',user:{login:'fork'},head:{ref:'resident/abcdef0123456789/issue-42',sha:'commit-new',repo:{full_name:'fork/town'}},base:{ref:'main',repo:{full_name:'upstream/town',default_branch:'main'}},state:'open'};
       if(state.losePullResponse){state.losePullResponse=false;throw Error('response_lost');}
       return json(state.pull);
     }

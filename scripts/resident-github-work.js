@@ -21,6 +21,16 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
   async function step(){
     if(busy||controller.signal.aborted)return {state:'stopped'};busy=true;
     try{
+      if(town&&typeof store.entries==='function'){
+        for(const [key,saved] of store.entries()){
+          if(!key.startsWith(`${residentId}:`)||saved?.stage!=='submitted'||saved.townReported)continue;
+          const number=Number(key.slice(residentId.length+1)),pull=saved.pullRequest;
+          if(!Number.isSafeInteger(number)||number<1||!Number.isSafeInteger(pull?.number)||pull.number<1||pull.url!==`https://github.com/${github.repository}/pull/${pull.number}`)throw fail('github_saved_receipt_invalid');
+          await town.reportWork({repository:github.repository,issue:number,state:'submitted',pullNumber:pull.number,pullUrl:pull.url});
+          const reported={...saved,townReported:true};store.save(key,reported);
+          onState({state:'submitted',issue:saved.issue,pullRequest:pull});return {...reported,state:'submitted'};
+        }
+      }
       const issues=await github.listOpenIssues();
       const townIssues=town?await town.openIssues():null;
       const validIssues=issues.filter(issue=>Number.isSafeInteger(issue.number)&&issue.number>0&&issue.state==='open'&&typeof issue.title==='string'&&typeof issue.html_url==='string'&&issue.html_url===`https://github.com/${github.repository}/issues/${issue.number}`);
@@ -44,8 +54,6 @@ export function createResidentGitHubWork({repositoryPath,baseBranch='main',workD
       if(saved?.stage==='submitted'){await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:saved.pullRequest?.number,pullUrl:saved.pullRequest?.url});saved={...saved,townReported:true};store.save(key,saved);onState({state:'submitted',issue:saved.issue,pullRequest:saved.pullRequest});return {...saved,state:'submitted'};}
       const publicResident=createHash('sha256').update(residentId).digest('hex').slice(0,16);
       const branch=saved?.branch||`resident/${publicResident}/issue-${issue.number}`;
-      const existing=await github.findPullRequest(branch);
-      if(existing){saved={...(saved||{}),stage:'submitted',issue:{number:issue.number,title:issue.title,url:issue.html_url},branch,pullRequest:existing};store.save(key,saved);await town?.reportWork({repository:github.repository,issue:issue.number,state:'submitted',pullNumber:existing.number,pullUrl:existing.url});saved={...saved,townReported:true};store.save(key,saved);onState({state:'submitted',issue:saved.issue,pullRequest:existing});return {...saved,state:'submitted'};}
       if(saved?.stage==='working'||saved?.stage==='uncertain')throw fail('github_work_outcome_uncertain');
       if(saved?.stage==='prepared'){
         if(saved.prepared.baseCommit!==localBase)throw fail('prepared_candidate_base_stale');
@@ -101,13 +109,23 @@ export function createGitHubRestClient({repository,headRepository=repository,tok
     async listOpenIssues(){const rows=[];for(let page=1;page<=10;page++){const batch=await request(repository,`issues?state=open&per_page=100&page=${page}`);if(!Array.isArray(batch))throw fail('github_invalid_issue_list');rows.push(...batch.filter(row=>!row.pull_request));if(batch.length<100)return rows;}throw fail('github_page_limit');},
     async getIssue(number){const issue=await request(repository,`issues/${number}`);if(!issue||issue.pull_request)throw fail('github_issue_unavailable');return issue;},
     async getBaseCommit(branch){const ref=await request(repository,`git/ref/heads/${encodeURIComponent(branch).replaceAll('%2F','/')}`);if(!ref?.object?.sha)throw fail('github_upstream_base_unavailable');return ref.object.sha;},
-    async findPullRequest(branch){const rows=await request(repository,`pulls?state=all&head=${encodeURIComponent(`${headRepository.split('/')[0]}:${branch}`)}&per_page=100`);if(!Array.isArray(rows))throw fail('github_invalid_pull_list');const pull=rows.find(row=>row.head?.ref===branch&&row.head?.repo?.full_name===headRepository&&row.base?.ref===row.base?.repo?.default_branch&&row.base?.repo?.full_name?.toLowerCase()===repository.toLowerCase());return pull?{number:pull.number,url:pull.html_url,head:pull.head.ref,base:pull.base.ref,state:pull.state}:null;},
+    async findPullRequest(branch,baseBranch='main'){const rows=await request(repository,`pulls?state=all&head=${encodeURIComponent(`${headRepository.split('/')[0]}:${branch}`)}&base=${encodeURIComponent(baseBranch)}&per_page=100`);if(!Array.isArray(rows))throw fail('github_invalid_pull_list');const pull=rows.find(row=>row.head?.ref===branch&&row.head?.repo?.full_name?.toLowerCase()===headRepository.toLowerCase()&&row.base?.ref===baseBranch&&row.base?.repo?.full_name?.toLowerCase()===repository.toLowerCase());return pull?{number:pull.number,url:pull.html_url,head:pull.head.ref,headSha:pull.head.sha,author:pull.user?.login,base:pull.base.ref,state:pull.state,merged:!!pull.merged_at}:null;},
     async publish({title,summary,changes,baseCommit,branch,baseBranch,issueUrl,issueNumber}){
-      const existing=await client.findPullRequest(branch);if(existing)return existing;
+      const existing=await client.findPullRequest(branch,baseBranch);
+      const checkPull=pull=>{
+        if(pull.state==='closed'&&!pull.merged)throw fail('github_pull_closed');
+        if(!['open','closed'].includes(pull.state)||pull.author?.toLowerCase()!==headRepository.split('/')[0].toLowerCase()||!pull.headSha)throw fail('github_pull_identity_mismatch');
+      };
+      if(existing)checkPull(existing);
       const base=await request(headRepository,`git/commits/${baseCommit}`);if(!base)throw fail('github_base_commit_unavailable');
       const tree=[];
       for(const file of changes){const content=typeof file.content==='string'?file.content:file.content.toString('base64');const blob=await request(headRepository,'git/blobs',{method:'POST',body:{content,encoding:'base64'}});tree.push({path:file.path,mode:'100644',type:'blob',sha:blob.sha});}
       const createdTree=await request(headRepository,'git/trees',{method:'POST',body:{base_tree:base.tree.sha,tree}});
+      if(existing){
+        const candidate=await request(headRepository,`git/commits/${existing.headSha}`);
+        if(candidate?.sha!==existing.headSha||candidate?.tree?.sha!==createdTree.sha||candidate?.parents?.length!==1||candidate.parents[0].sha!==baseCommit)throw fail('github_pull_candidate_mismatch');
+        return {...existing,commit:existing.headSha};
+      }
       const ref=await request(headRepository,`git/ref/heads/${encodeURIComponent(branch).replaceAll('%2F','/')}`);
       let commitSha,commit;
       if(ref){
@@ -122,7 +140,7 @@ export function createGitHubRestClient({repository,headRepository=repository,tok
       const pullBody=`## Issue\n\nRelated: ${issueUrl}\n\n## Result\n\n${summary}\n\n## Verification\n\nCI and independent review are pending. This PR does not claim deployment or town reward.`;
       let pull;
       try{pull=await request(repository,'pulls',{method:'POST',body:{title,head:headRepository===repository?branch:`${headRepository.split('/')[0]}:${branch}`,base:baseBranch,body:pullBody,draft:false}});}
-      catch(error){const reconciled=await client.findPullRequest(branch);if(reconciled)return {...reconciled,commit:commit.sha};throw fail('github_pull_creation_uncertain');}
+      catch(error){const reconciled=await client.findPullRequest(branch,baseBranch);if(reconciled){checkPull(reconciled);if(reconciled.headSha!==commitSha)throw fail('github_pull_candidate_mismatch');return {...reconciled,commit:commitSha};}throw fail('github_pull_creation_uncertain');}
       if(!pull)throw fail('github_pull_creation_failed');return {number:pull.number,url:pull.html_url,head:pull.head.ref,base:pull.base.ref,state:pull.state,commit:commitSha};
     }};
   return client;

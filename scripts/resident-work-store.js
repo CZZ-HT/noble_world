@@ -18,6 +18,7 @@ export function workStore(path, identity) {
   }catch(error){db.close();throw error;}
   return {
     get(task){const row=db.prepare('SELECT state FROM work WHERE task=?').get(task);return row?JSON.parse(row.state):null;},
+    entries(){return db.prepare('SELECT task,state FROM work ORDER BY task').all().map(row=>[row.task,JSON.parse(row.state)]);},
     save(task,state){db.prepare('INSERT INTO work VALUES(?,?) ON CONFLICT(task) DO UPDATE SET state=excluded.state').run(task,JSON.stringify(state));},
     reserveDailyGeneration(limit=10,day=new Date().toISOString().slice(0,10)){
       db.exec('BEGIN IMMEDIATE');try{const row=db.prepare('SELECT count FROM daily_generations WHERE day=?').get(day);if((row?.count||0)>=limit){db.exec('ROLLBACK');return false;}db.prepare('INSERT INTO daily_generations(day,count) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET count=count+1').run(day);db.exec('COMMIT');return true;}catch(error){db.exec('ROLLBACK');throw error;}
