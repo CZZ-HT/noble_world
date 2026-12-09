@@ -6,17 +6,19 @@ const failure=(code,fatal=false)=>Object.assign(new Error(code),{code,fatal});
 
 // Direct callbacks must be trusted, nonblocking and cooperate with AbortSignal.
 export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,handler,onState=()=>{},fetchImpl=fetch,synthetic=false,
-  requestTimeoutMs=5000,handlerTimeoutMs=20000,readyTimeoutMs=3000,heartbeatMs=8000,readyTtlMs=16000,contactIntervalMs=5000,streamOptions={}}) {
+  requestTimeoutMs=5000,handlerTimeoutMs=20000,readyTimeoutMs=3000,heartbeatMs=8000,readyTtlMs=16000,contactIntervalMs=5000,autonomyIntervalMs=300000,streamOptions={}}) {
   if(!handler||typeof handler.onMessage!=='function'||!decisions)throw failure('handler_configuration_required',true);
   for(const [value,maximum] of [[requestTimeoutMs,5000],[handlerTimeoutMs,90000],[readyTimeoutMs,3000],[heartbeatMs,8000],[readyTtlMs,16000]]){
     if(!Number.isFinite(value)||value<=0||value>maximum)throw failure('invalid_runtime_deadline',true);
   }
   if(!Number.isFinite(contactIntervalMs)||contactIntervalMs<1)throw failure('invalid_contact_interval',true);
+  if(!Number.isSafeInteger(autonomyIntervalMs)||autonomyIntervalMs<1000||autonomyIntervalMs>86400000)throw failure('invalid_autonomy_interval',true);
   const base=new URL(baseUrl),{id,token}=credentials;
   if(base.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(base.hostname)||base.username||base.password)throw failure('loopback_required',true);
   const controller=new AbortController(),clientId=`resident-${randomUUID()}`;
   let connector,body=null,stopped=false,busy=false,readyUntil=0,streamOpen=false,tickTimer,tickRunning=Promise.resolve(),terminalError=null,leaving=null;
   let contactTimer,contactRunning=Promise.resolve();
+  let streamSignal=controller.signal;
   const state=value=>onState({layer:'resident-agent',state:value,synthetic,modelInvoked:synthetic?false:null});
   const request=async(path,method='GET',data,signal=controller.signal,headers={})=>{
     const response=await fetchImpl(new URL(`/api${path}`,base),{method,headers:{Authorization:`Bearer ${token}`,...(data===undefined?{}:{'Content-Type':'application/json'}),...headers},...(data===undefined?{}:{body:JSON.stringify(data)}),signal:AbortSignal.any([signal,AbortSignal.timeout(requestTimeoutMs)]),redirect:'error',cache:'no-store'});
@@ -66,8 +68,8 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
   const pollContacts=async()=>{
     try {
       await tickRunning;
-      if(stopped||!streamOpen||busy||typeof handler.onContactRequest!=='function')return;
-      const incoming=await request('/contacts/incoming');
+      if(stopped||!streamOpen||busy)return;
+      const incoming=typeof handler.onContactRequest==='function'?await request('/contacts/incoming'):[];
       for(const contact of incoming){
         await tickRunning;
         if(stopped||!streamOpen||busy)break;
@@ -102,6 +104,30 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
           }
         }
       }
+      if(!stopped&&streamOpen&&!busy&&typeof handler.onTick==='function'){
+        const key=`autonomy:${id}`,previous=decisions.get(key);
+        if(previous&&['autonomy-handling','autonomy-uncertain'].includes(previous.kind))throw failure('autonomy_outcome_uncertain',true);
+        const nextAt=previous?.kind==='autonomy-done'?Number(previous.receipt):0;
+        if(nextAt>Date.now())return;
+        busy=true;
+        try{
+          await tickRunning;
+          if(stopped||!streamOpen)return;
+          body=await request('/body/heartbeat','POST',{clientId,runtimeState:'processing'});state('processing');
+          const perception=await request('/perception');
+          decisions.save(key,0,'autonomy-handling');
+          const result=await bounded(signal=>handler.onTick({signal,perception,timeoutMs:handlerTimeoutMs}),streamSignal,handlerTimeoutMs);
+          if(stopped||!streamOpen||controller.signal.aborted||streamSignal.aborted)throw failure('autonomy_cancelled',true);
+          if(result!==null&&(!result||typeof result.summary!=='string'||result.summary.length>2000))throw failure('invalid_autonomy_result',true);
+          decisions.save(key,0,'autonomy-done',result?.summary||null,String(Date.now()+autonomyIntervalMs));state('autonomy_completed');
+        }catch(error){
+          if(decisions.get(key)?.kind==='autonomy-handling')decisions.save(key,0,'autonomy-uncertain');
+          throw error;
+        }finally{
+          busy=false;
+          if(!stopped&&streamOpen){body=await request('/body/heartbeat','POST',{clientId,runtimeState:'ready'});state('ready');}
+        }
+      }
     }catch(error){if(!stopped)await fail(error);}
     finally{if(!stopped&&streamOpen)contactTimer=setTimeout(()=>{contactRunning=pollContacts();},contactIntervalMs);}
   };
@@ -119,6 +145,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
       connector=connectMessages({...streamOptions,baseUrl:base.origin,token,cursorStore,fetchImpl,handlerTimeoutMs:handlerTimeoutMs+requestTimeoutMs*3,cancellationGraceMs:requestTimeoutMs*2+1000,
         onOpen:async({signal})=>{
           if(stopped)throw failure('stopped',true);
+          streamSignal=signal;
           await checkReady(signal);streamOpen=true;
           try{body=await request('/body/claim','POST',{clientId,runtimeState:'ready'},signal);}
           catch(error){
@@ -128,7 +155,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
             throw failure(error.status===409?'body_owned_elsewhere':error.code,true);
           }
           state('ready');tickTimer=setTimeout(()=>{tickRunning=tick();},heartbeatMs);
-          if(typeof handler.onContactRequest==='function')contactTimer=setTimeout(()=>{contactRunning=pollContacts();},contactIntervalMs);
+          if(typeof handler.onContactRequest==='function'||typeof handler.onTick==='function')contactTimer=setTimeout(()=>{contactRunning=pollContacts();},contactIntervalMs);
         },
         onDisconnect:async()=>{streamOpen=false;clearTimeout(tickTimer);clearTimeout(contactTimer);await tickRunning;await contactRunning;await leave();if(!stopped)state('recovering');},
         onState:value=>{if(value==='retrying'&&!stopped){streamOpen=false;clearTimeout(tickTimer);state('recovering');}},

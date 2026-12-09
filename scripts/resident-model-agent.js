@@ -1,4 +1,4 @@
-import { readFileSync,lstatSync } from 'node:fs';
+import { readFileSync,lstatSync,realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { startResidentAgent } from './resident-agent.js';
@@ -15,8 +15,8 @@ export async function runModelAgent(){
   const stop=()=>runtime?.stop();process.once('SIGINT',stop);process.once('SIGTERM',stop);
   try{
     cursor=fileCursor(process.env.TOWN_CURSOR_FILE,identity);decisions=decisionStore(`${process.env.TOWN_CURSOR_FILE}.decisions.sqlite`,identity);
-    handler=createModelHandler(settings,{onEvidence:evidence=>console.log(JSON.stringify({layer:'model',...evidence}))});
-    runtime=startResidentAgent({baseUrl,credentials,cursorStore:cursor,decisions,handler,handlerTimeoutMs:settings.timeoutMs,onState:state=>{
+    handler=createModelHandler(settings,{townContext:{baseUrl,credentialFile:resolve(credentialFile)},onEvidence:evidence=>console.log(JSON.stringify({layer:'model',...evidence}))});
+    runtime=startResidentAgent({baseUrl,credentials,cursorStore:cursor,decisions,handler,handlerTimeoutMs:settings.timeoutMs,autonomyIntervalMs:settings.autonomyIntervalMs??300000,onState:state=>{
       console.log(JSON.stringify(state));
       if(state.state==='reply_delivered'&&settings.maxGenerations!==null&&handler.state.attempts>=settings.maxGenerations)setTimeout(stop,0);
     }});
@@ -24,4 +24,4 @@ export async function runModelAgent(){
     console.log(JSON.stringify({layer:'trial',...handler.state}));await runtime.done;
   }finally{clearTimeout(timer);await runtime?.stop();await handler?.close();cursor?.close();decisions?.close();lock.close();process.off('SIGINT',stop);process.off('SIGTERM',stop);}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)runModelAgent().catch(error=>{console.error(JSON.stringify({layer:'trial',state:'unavailable',code:error.code||'model_runtime_failed'}));process.exitCode=1;});
+if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(resolve(process.argv[1]))).href)runModelAgent().catch(error=>{console.error(JSON.stringify({layer:'trial',state:'unavailable',code:error.code||'model_runtime_failed'}));process.exitCode=1;});

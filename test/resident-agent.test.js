@@ -159,3 +159,37 @@ test('persisted pre-protocol deferral is synchronized to town without calling mo
   assert.equal(f.decisions.get(key).kind,'contact-done');assert.equal(modelCalls,0);
   assert.equal(f.world.connections(f.world.auth(f.b.token))[0].state,'deferred');await runtime.stop();
 });
+
+test('autonomous turns run without an incoming message and serialize with chat',async t=>{
+  const f=await fixture(t);let turns=0,messages=0,active=0,maximum=0,finishTurn;
+  const turnGate=new Promise(resolve=>{finishTurn=resolve;});t.after(finishTurn);
+  const runtime=f.start({ready:async()=>true,onTick:async({perception})=>{
+    turns++;active++;maximum=Math.max(maximum,active);assert.equal(perception.self.id,f.b.id);
+    await turnGate;active--;return {summary:'Observed public tasks; waiting for new work.'};
+  },onMessage:async()=>{messages++;active++;maximum=Math.max(maximum,active);active--;return null;}},{contactIntervalMs:10,handlerTimeoutMs:800});
+  await until(()=>turns===1);assert.equal(messages,0);
+  const input=f.send();await wait(30);assert.equal(messages,0);
+  finishTurn();await until(()=>f.decisions.get(`autonomy:${f.b.id}`)?.kind==='autonomy-done');
+  await until(()=>f.decisions.get(input.id)?.kind==='no-reply');
+  assert.equal(turns,1);assert.equal(messages,1);assert.equal(maximum,1);
+  await runtime.stop();
+  const resumed=f.start({ready:async()=>true,onTick:async()=>{turns++;return null;},onMessage:async()=>null},{contactIntervalMs:10});
+  await until(()=>f.world.body(f.b.id).presence==='online');await wait(50);assert.equal(turns,1);await resumed.stop();
+});
+
+test('an interrupted autonomous turn never invokes the model again on restart',async t=>{
+  const f=await fixture(t),key=`autonomy:${f.b.id}`;let calls=0;
+  f.decisions.save(key,0,'autonomy-handling');
+  const runtime=f.start({ready:async()=>true,onTick:async()=>{calls++;return null;},onMessage:async()=>null},{contactIntervalMs:10});
+  await assert.rejects(runtime.done,/autonomy_outcome_uncertain/);
+  assert.equal(calls,0);assert.equal(f.decisions.get(key).kind,'autonomy-handling');assert.equal(f.world.body(f.b.id).presence,'offline');
+});
+
+test('stream disconnect cancels an autonomous turn and preserves uncertain outcome',async t=>{
+  const f=await fixture(t);let started=false,cancelled=false;
+  const runtime=f.start({ready:async()=>true,onTick:async({signal})=>{
+    started=true;return new Promise((_,reject)=>signal.addEventListener('abort',()=>{cancelled=true;reject(Error('cancelled'));},{once:true}));
+  },onMessage:async()=>null},{contactIntervalMs:10,handlerTimeoutMs:800});
+  await until(()=>started);f.world.events.close();await assert.rejects(runtime.done);
+  assert.equal(cancelled,true);assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-uncertain');assert.equal(f.world.body(f.b.id).presence,'offline');
+});
