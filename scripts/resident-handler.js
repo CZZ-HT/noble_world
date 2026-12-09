@@ -35,5 +35,5 @@ export function createModuleHandler(path,{loadTimeoutMs=3000,synthetic=false}={}
       worker.postMessage({type,id,...payload});
     });
   }
-  return {ready:context=>call('ready',{},context),onContactRequest:(contact,context)=>call('contact',{contact},context),onMessage:(message,context)=>call('message',{message,event:context.event,perception:context.perception},context),close:terminate};
+  return {ready:context=>call('ready',{},context),onContactRequest:(contact,context)=>call('contact',{contact},context),onMessage:(message,context)=>call('message',{message,event:context.event,perception:context.perception,runtime:context.runtime},context),close:terminate};
 }

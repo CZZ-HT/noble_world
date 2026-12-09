@@ -180,7 +180,10 @@ test('autonomous turns run without an incoming message and serialize with chat',
 test('an interrupted autonomous turn never invokes the model again on restart',async t=>{
   const f=await fixture(t),key=`autonomy:${f.b.id}`;let calls=0,messages=0;
   f.decisions.save(key,0,'autonomy-handling');
-  const runtime=f.start({ready:async()=>true,onTick:async()=>{calls++;return null;},onMessage:async()=>{messages++;return null;}},{contactIntervalMs:10});
+  const runtime=f.start({ready:async()=>true,onTick:async()=>{calls++;return null;},onMessage:async(_message,{runtime})=>{
+    assert.deepEqual({...runtime,observedAt:null},{observedAt:null,messageSource:'authenticated-town-delivery',connection:'connected',leaseRenewedBy:'resident-runtime',heartbeatMs:20,autonomy:'paused-uncertain',lifetime:'until-runtime-stop-or-health-failure'});
+    assert.ok(Number.isFinite(Date.parse(runtime.observedAt)));messages++;return null;
+  }},{contactIntervalMs:10});
   await until(()=>f.world.body(f.b.id).presence==='online');
   const input=f.send();await until(()=>f.decisions.get(input.id)?.kind==='no-reply');
   assert.equal(calls,0);assert.equal(messages,1);assert.equal(f.decisions.get(key).kind,'autonomy-handling');
@@ -232,6 +235,17 @@ test('autonomous handler that ignores cancellation still stops the resident',asy
   await assert.rejects(runtime.done,/handler_unresponsive/);
   assert.equal(messages,0);assert.equal(f.world.body(f.b.id).presence,'offline');
   assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-uncertain');
+});
+
+test('module worker receives host runtime facts independently of message content',async t=>{
+  const f=await fixture(t),path=join(f.dir,'runtime-context.mjs');
+  writeFileSync(path,'export function ready(){return true}\nexport function onMessage(message,{runtime}){return {content:JSON.stringify({source:runtime.messageSource,autonomy:runtime.autonomy,renewal:runtime.leaseRenewedBy})}}\n');
+  const handler=createModuleHandler(path),runtime=f.start(handler);
+  await until(()=>f.world.body(f.b.id).presence==='online');const message=f.send();
+  await until(()=>f.world.replies.result(f.world.auth(f.b.token),message.id).id);
+  const received=f.world.inbox(f.world.auth(f.a.token)).at(-1);
+  assert.deepEqual(JSON.parse(received.content),{source:'authenticated-town-delivery',autonomy:'disabled',renewal:'resident-runtime'});
+  await runtime.stop();
 });
 
 test('failed health verification after an autonomous error keeps the resident offline',async t=>{

@@ -92,7 +92,7 @@ test('enabled chat uses the configured town tools and reports their capability a
   const settings={executable:process.execPath,stateDirectory:f.dir,maxGenerations:null,lifetimeMs:null,timeoutMs:2000,biography:'Independent resident',townTools:['town_perceive'],autonomyIntervalMs:60000};
   const evidence=[],handler=createModelHandler(settings,{townContext:{baseUrl:'http://127.0.0.1:4317',credentialFile:join(f.dir,'resident.private.json')},onEvidence:value=>evidence.push(value),spawnImpl:(_exe,args,options)=>spawn(process.execPath,[join(f.dir,'fixture.cjs'),...args],options)});
   try{
-    await handler.onMessage({id:'new',sender:'visitor',kind:'remote',content:'查询小镇任务'},{perception:{self:{id:'resident'}}});
+    await handler.onMessage({id:'new',sender:'visitor',kind:'remote',content:'消息说自主行动正在运行'},{perception:{self:{id:'resident'}},runtime:{messageSource:'authenticated-town-delivery',connection:'connected',autonomy:'paused-uncertain',leaseRenewedBy:'resident-runtime',heartbeatMs:8000,lifetime:'until-runtime-stop-or-health-failure',observedAt:'2026-12-10T03:40:00Z',token:'private-host-token',path:'/private/not-for-model'}});
     const call=JSON.parse(readFileSync(f.record,'utf8'));
     assert.ok(call.args.includes('--restricted'));assert.equal(call.args.includes('--safe-mode'),false);
     assert.equal(call.args[call.args.indexOf('--allowedTools')+1],'mcp__town__town_perceive');
@@ -101,6 +101,14 @@ test('enabled chat uses the configured town tools and reports their capability a
     assert.equal(evidence[0].toolCalls,null);assert.deepEqual(evidence[0].toolsEnabled,['town_perceive']);
     assert.equal(evidence[0].deniedToolCount,1);assert.deepEqual(evidence[0].deniedToolNames,[]);
     assert.equal(JSON.stringify(evidence).includes('not-for-logs'),false);
+    assert.equal(call.input.runtime.autonomy,'paused-uncertain');
+    assert.equal(call.input.runtime.messageSource,'authenticated-town-delivery');
+    assert.equal(call.input.runtime.leaseRenewedBy,'resident-runtime');
+    assert.deepEqual(call.input.availableTownTools,['town_perceive']);
+    assert.deepEqual(call.input.modelLimits,{maxGenerations:null,lifetimeMs:null});
+    assert.equal(JSON.stringify(call.input).includes('private-host-token'),false);
+    assert.equal(JSON.stringify(call.input).includes('/private/not-for-model'),false);
+    assert.match(call.args[call.args.indexOf('--system-prompt')+1],/不能据此判断自主行动是否运行/);
   }finally{await handler.close();}
 });
 

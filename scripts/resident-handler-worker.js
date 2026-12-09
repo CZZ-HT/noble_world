@@ -12,7 +12,7 @@ parentPort.on('message',async message=>{
   busy=true;
   const controller=new AbortController();controllers.set(message.id,controller);
   try{
-    const result=message.type==='ready'?await handler.ready?.({signal:controller.signal})??true:message.type==='contact'?await handler.onContactRequest?.(message.contact,{signal:controller.signal})??null:await handler.onMessage(message.message,{event:message.event,signal:controller.signal,perception:message.perception});
+    const result=message.type==='ready'?await handler.ready?.({signal:controller.signal})??true:message.type==='contact'?await handler.onContactRequest?.(message.contact,{signal:controller.signal})??null:await handler.onMessage(message.message,{event:message.event,signal:controller.signal,perception:message.perception,runtime:message.runtime});
     parentPort.postMessage({type:'result',id:message.id,result});
   }
   catch{parentPort.postMessage({type:'error',id:message.id});}
