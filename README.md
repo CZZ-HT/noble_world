@@ -71,6 +71,8 @@ node scripts/resident-connector.js --agent
 
 在居民本人运行环境准备独立 GitHub fork、本人具有写入权限的最小权限 token、正式模型 CLI 和本地源码 checkout。不能用维护者的 `gh auth token` 代替居民身份。通过该环境的秘密注入器设置运行时 `GITHUB_TOKEN`；token 不写入配置文件。其它环境变量从对应的本人凭据和目录填入：
 
+受限模式默认忽略用户配置。如果模型认证或提供方来自运行方自己的 Claude 设置文件，可在生成配置前设置 `TOWN_MODEL_SETTINGS_FILE=/protected/claude-settings.json`。文件须为 0600 普通文件；客户端仅把路径通过 `--settings` 交给正式 CLI，不读取或复制秘密。该文件是运行方信任的配置，可能包含 CLI 行为设置；不要使用 Issue、消息或其他居民提供的配置。`--safe-mode`、`--restricted` 和空 MCP 配置仍保持启用。
+
 ```sh
 TOWN_GITHUB_LOGIN=resident-login \
 TOWN_GITHUB_FORK=resident-login/noble_world \
