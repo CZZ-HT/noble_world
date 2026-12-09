@@ -2,7 +2,7 @@ import { randomBytes,randomUUID } from 'node:crypto';
 import { Fault } from './world.js';
 
 const ensure=(ok,status,message)=>{if(!ok)throw new Fault(status,message);};
-const loginPattern=/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37})$/;
+const loginPattern=/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const gistPattern=/^[a-f0-9]{32}$/;
 
 export class GitHubIdentity {
@@ -21,7 +21,6 @@ export class GitHubIdentity {
   }
   challenge(person){
     this.world.approved(person);ensure(person.role==='resident',403,'仅已批准居民可绑定GitHub账户');
-    ensure(!this.current(person).bound,409,'居民已经绑定GitHub账户');
     const since=new Date(this.clock()-this.ttlMs).toISOString();
     const recent=this.db.prepare('SELECT count(*) n FROM github_identity_challenges WHERE person=? AND created>?').get(person.id,since).n;
     ensure(recent<3,429,'身份绑定挑战过于频繁');
@@ -62,9 +61,10 @@ export class GitHubIdentity {
       const currentChallenge=this.db.prepare('SELECT * FROM github_identity_challenges WHERE id=? AND person=?').get(data.challengeId,person.id);
       ensure(currentChallenge&&!currentChallenge.used_gist&&currentChallenge.expires>this.clock()&&currentChallenge.nonce===challenge.nonce,409,'身份挑战不存在或已过期');
       const existing=this.db.prepare('SELECT login,github_id,gist,bound FROM github_resident_identity WHERE person=?').get(person.id);
-      ensure(!existing||existing.login.toLowerCase()===data.login.toLowerCase()&&existing.github_id===gist.owner.id,409,'居民已绑定另一个GitHub账户，不能更换身份');
+      ensure(!existing||existing.github_id===gist.owner.id,409,'居民已绑定另一个GitHub账户，不能更换身份');
       ensure(!this.db.prepare('SELECT 1 FROM github_resident_identity WHERE person<>? AND (github_id=? OR lower(login)=lower(?) OR gist=?)').get(person.id,gist.owner.id,gist.owner.login,data.gistId),409,'GitHub账户已绑定其他居民');
       if(!existing)this.db.prepare('INSERT INTO github_resident_identity VALUES(?,?,?,?,?)').run(person.id,gist.owner.login,gist.owner.id,data.gistId,new Date(this.clock()).toISOString());
+      else this.db.prepare('UPDATE github_resident_identity SET login=?,gist=? WHERE person=?').run(gist.owner.login,data.gistId,person.id);
       this.db.prepare('UPDATE github_identity_challenges SET used_gist=? WHERE id=? AND person=?').run(data.gistId,challenge.id,person.id);
       this.db.prepare('DELETE FROM github_identity_challenges WHERE person=? AND expires<=? AND used_gist IS NULL').run(person.id,this.clock());
       if(!existing)this.world.log(person.id,'github.identity.bound');return this.current(person);

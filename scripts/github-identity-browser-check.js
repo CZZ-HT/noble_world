@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { civicFixture } from '../test/civic-fixture.js';
 
-const gist={id:'a'.repeat(32),public:true,owner:{login:'fixture-resident',id:801},files:{'noble-world-identity.txt':{content:''}}};
+const gist={id:'a'.repeat(32),public:true,owner:{login:'r'.repeat(39),id:801},files:{'noble-world-identity.txt':{content:''}}};
 const f=await civicFixture({githubIdentity:{fetchImpl:async()=>Response.json(gist)}});
 const output=resolve('docs/evidence/github-identity');mkdirSync(output,{recursive:true});
 let browser;
@@ -16,6 +16,7 @@ try{
   const page=await context.newPage();page.on('pageerror',error=>report.errors.push(error.message));
   await page.goto(f.url);await page.locator('[data-tab="account"]').click();
   await page.locator('[data-github-challenge]').click();
+  await page.locator('#modal[open] [data-github-nonce]').waitFor();
   const nonce=await page.locator('[data-github-nonce]').inputValue();
   gist.files['noble-world-identity.txt'].content=nonce;
   await page.locator('[data-github-verify] [name="login"]').fill(gist.owner.login);
@@ -29,6 +30,15 @@ try{
   await page.getByText('· 已绑定',{exact:false}).waitFor();
   assert.equal((await f.request('/github-identity',resident.token)).data.github_id,801);
   report.checks.push('account_ui_binds_own_verified_github_identity');
+  await page.locator('[data-github-challenge]').click();
+  await page.locator('#modal[open] [data-github-nonce]').waitFor();
+  gist.files['noble-world-identity.txt'].content=await page.locator('#modal[open] [data-github-nonce]').inputValue();
+  gist.owner.login='renamed-fixture-resident';
+  await page.locator('[data-github-verify] [name="login"]').fill(gist.owner.login);
+  await page.locator('[data-github-verify] [name="gistId"]').fill(gist.id);
+  await page.locator('[data-github-verify] button').click();
+  await page.getByRole('link',{name:gist.owner.login,exact:true}).waitFor();
+  report.checks.push('verified_rename_preserves_numeric_identity');
   await page.screenshot({path:resolve(output,'desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);

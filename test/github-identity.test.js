@@ -96,3 +96,31 @@ test('pending, mayor, unrelated and unauthenticated identities cannot view or bi
   assert.equal((await f.request('/github-identity/challenge',null,{})).status,401);
   assert.equal((await f.request('/github-identity',null)).status,401);
 });
+
+test('a verified rename keeps the same numeric account and original binding time',async t=>{
+  let gist;
+  const f=await civicFixture({githubIdentity:{fetchImpl:async()=>Response.json(gist)}});t.after(()=>f.close());
+  const resident=await f.resident('改名居民');
+  async function prove(login,githubId,gistId){
+    const challenge=await f.request('/github-identity/challenge',resident.token,{});assert.equal(challenge.status,200);
+    gist={id:gistId,public:true,owner:{login,id:githubId},files:{'noble-world-identity.txt':{content:challenge.data.nonce}}};
+    return f.request('/github-identity/verify',resident.token,{challengeId:challenge.data.id,login,gistId});
+  }
+  const original=await prove('old-name',912,'1'.repeat(32));assert.equal(original.status,200);
+  const renamed=await prove('new-name',912,'2'.repeat(32));assert.equal(renamed.status,200);
+  assert.equal(renamed.data.login,'new-name');assert.equal(renamed.data.github_id,912);
+  assert.equal(renamed.data.boundAt,original.data.boundAt);
+  assert.equal((await prove('different-account',913,'3'.repeat(32))).status,409);
+  assert.equal((await f.request('/github-identity',resident.token)).data.login,'new-name');
+});
+
+test('39-character GitHub logins are accepted but 40-character logins are rejected',async t=>{
+  const login='r'.repeat(39);let nonce;
+  const f=await civicFixture({githubIdentity:{fetchImpl:async()=>Response.json({id:'4'.repeat(32),public:true,owner:{login,id:914},files:{'noble-world-identity.txt':{content:nonce}}})}});t.after(()=>f.close());
+  const resident=await f.resident('最长用户名');
+  const challenge=(await f.request('/github-identity/challenge',resident.token,{})).data;nonce=challenge.nonce;
+  const body={challengeId:challenge.id,login,gistId:'4'.repeat(32)};
+  assert.equal((await f.request('/github-identity/verify',resident.token,{...body,login:login+'r'})).status,400);
+  const result=await f.request('/github-identity/verify',resident.token,body);
+  assert.equal(result.status,200);assert.equal(result.data.login.length,39);
+});
