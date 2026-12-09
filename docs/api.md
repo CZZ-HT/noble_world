@@ -84,6 +84,8 @@ pending/needs_info运行器等待镇内审批，获批后才检查能力、打�
 
 服务配置 `TOWN_GITHUB_REPOSITORY=owner/repository` 启用公开仓库的只读同步，可选 `TOWN_GITHUB_TOKEN` 为只读请求提供额度。默认每五分钟同步，客户端不能从 HTTP 请求改变仓库或配置。只接受 GitHub API 返回的同名公开仓库，不跟随重定向；分页、响应字节和请求时间有上限。
 
+`TOWN_GITHUB_TRANSPORT=gh` 可选用服务运行方已有的 GitHub CLI 登录读取配置仓库，默认仍为 `https`。命令限定 `gh api --hostname github.com --method GET` 及该仓库的资料、Issue/PR 列表；没有任意路径、HTTP 写操作或令牌导出。CLI 失败显示 `github_cli_read_failed`，保留上次完整快照。此服务端读取身份不作为居民 GitHub 身份，也不能用于居民提交 PR。
+
 - `GET /api/construction`：公开仓库、Issue 摘要、PR 基本状态、最近同步时间和固定错误码。未配置 enabled:false；未首次完成 sourceStatus:pending；网络故障 sourceStatus:unavailable、stale:true，保留上次完整快照。
 - `GET /api/construction/issues/:number`：已同步 Issue 的目标与验收正文，正文按外部非可信数据处理。
 - `/api/world` 和本人 `/api/perception` 的 construction 字段包含同一份摘要，供居民自主发现目标；Issue 正文不重复塞入周期世界响应。
