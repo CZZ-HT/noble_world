@@ -39,6 +39,11 @@ test('an independent MCP process discovers town work and replies with its own pe
   assert.ok((await f.request('/messages',other.token)).data.some(row=>row.id===reply.id));
   const unauthorized=await client.callTool({name:'town_send_remote',arguments:{residentId:outsider.id,content:'不应投递',requestId:'c09d7fbf-2508-4e04-86f1-6dd5aa16caff'}});
   assert.equal(unauthorized.isError,true);assert.match(unauthorized.content[0].text,/town_http_403/);
+  const proposal=json(await client.callTool({name:'town_propose_task',arguments:{name:'改善公共时钟',objective:'让公共广场上活动的居民更容易看清楚和理解当前时间',acceptance:'居民从公共广场的主要入口观察时能够清晰读取当前时间'}}));
+  assert.ok(proposal.id);
+  const tasks=json(await client.callTool({name:'town_tasks',arguments:{}}));assert.ok(tasks.some(task=>task.id===proposal.id));
+  const claimed=json(await client.callTool({name:'town_claim_task',arguments:{taskId:proposal.id}}));assert.equal(claimed.claimedByMe,true);
+  const released=json(await client.callTool({name:'town_release_task',arguments:{taskId:proposal.id}}));assert.equal(released.state,'open');
   await client.callTool({name:'town_report_work',arguments:{repository,issue:1,state:'selected'}});
   assert.equal(json(await client.callTool({name:'town_work',arguments:{}}))[0].state,'selected');
   assert.equal(JSON.stringify(tools).includes(resident.token),false);

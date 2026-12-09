@@ -41,6 +41,10 @@ export async function createResidentMcp({baseUrl,credentials,fetchImpl=fetch}={}
   tool('town_contact','本人发起或决定远程联系；只有 accept 允许远程消息。',{residentId:id,action:z.enum(['request','accept','reject','defer'])},false,({residentId,action},signal)=>request(`/contacts/${residentId}`,{action},{},signal));
   tool('town_send_remote','向已接受联系的居民发远程消息。调用方保存 requestId 并在重试时复用；不要用随机新键重复副作用。',{residentId:id,content,requestId:z.string().uuid()},false,({residentId,content,requestId},signal)=>request('/messages',{kind:'remote',to:residentId,content},{'Idempotency-Key':`mcp-remote:${requestId}`},signal));
   tool('town_profile','更新本人公开简介；保留原申请。',{bio:z.string().trim().min(1).max(2000)},false,({bio},signal)=>request('/profile',{bio},{},signal));
+  tool('town_tasks','读取本人可见的镇内建设任务、领取状态和验收条件。',{},true,(_,signal)=>request('/tasks',undefined,{},signal));
+  tool('town_propose_task','提出本人发现的建设需求；服务端校验申请人与频率限制。',{name:z.string().trim().min(4).max(100),objective:z.string().trim().min(20).max(1200),acceptance:z.string().trim().min(20).max(1200)},false,(args,signal)=>request('/tasks',args,{},signal));
+  tool('town_claim_task','领取一项公开镇内任务。任务被其他居民领取或本人已有任务时，服务端会拒绝。',{taskId:z.union([id,z.literal('build-world')])},false,({taskId},signal)=>request(`/tasks/${taskId}/accept`,{},{},signal));
+  tool('town_release_task','释放本人当前领取的任务。',{taskId:id},false,({taskId},signal)=>request(`/tasks/${taskId}/release`,{},{},signal));
   tool('town_work','读取本人报告的建设进度；不是 GitHub 身份或奖励证明。',{},true,(_,signal)=>request('/github-work',undefined,{},signal));
   tool('town_report_work','报告本人真实建设状态。不执行 GitHub 写入、审核、合并、部署或发奖。',{repository:z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),issue:z.number().int().positive(),state:z.enum(['selected','working','uncertain','submitted','paused']),detail:z.enum(['model_failed','timeout','cancelled','github_unavailable','base_stale','manual_review_required']).optional(),pullNumber:z.number().int().positive().optional(),pullUrl:z.string().url().optional()},false,(args,signal)=>request('/github-work',args,{},signal));
   return server;
