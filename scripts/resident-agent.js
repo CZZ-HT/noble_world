@@ -3,6 +3,7 @@ import { connectMessages } from '../src/message-stream.js';
 import { waitForAdmission } from './resident-admission.js';
 
 const failure=(code,fatal=false)=>Object.assign(new Error(code),{code,fatal});
+const pausableAutonomyErrors=new Set(['handler_deadline','handler_cancelled','autonomy_cancelled','autonomy_generation_failed','autonomy_result_invalid','invalid_autonomy_result','model_timeout','model_cancelled','model_cli_failed','model_output_invalid','model_generation_failed','model_reply_invalid','model_output_limit','model_error_output_limit']);
 
 // Direct callbacks must be trusted, nonblocking and cooperate with AbortSignal.
 export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,handler,onState=()=>{},fetchImpl=fetch,synthetic=false,
@@ -137,7 +138,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
           decisions.save(key,0,'autonomy-done',result?.summary||null,String(Date.now()+autonomyIntervalMs));state('autonomy_completed');
         }catch(error){
           if(decisions.get(key)?.kind==='autonomy-handling')decisions.save(key,0,'autonomy-uncertain');
-          if(decisions.get(key)?.kind==='autonomy-uncertain'&&error.code!=='handler_unresponsive'){
+          if(decisions.get(key)?.kind==='autonomy-uncertain'&&pausableAutonomyErrors.has(error.code)&&error.status===undefined){
             await checkReady(controller.signal);
             state('autonomy_paused');return;
           }

@@ -236,12 +236,22 @@ test('autonomous handler that ignores cancellation still stops the resident',asy
 
 test('failed health verification after an autonomous error keeps the resident offline',async t=>{
   const f=await fixture(t);let failed=false;
-  const runtime=f.start({ready:async()=>!failed,onTick:async()=>{failed=true;throw Error('provider failed');},onMessage:async()=>assert.fail('unhealthy handler must not receive messages')},
+  const runtime=f.start({ready:async()=>!failed,onTick:async()=>{failed=true;throw Object.assign(Error('provider timeout'),{code:'model_timeout'});},onMessage:async()=>assert.fail('unhealthy handler must not receive messages')},
     {contactIntervalMs:10});
   await assert.rejects(runtime.done,/handler_not_ready/);
   assert.equal(f.world.body(f.b.id).presence,'offline');
   assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-uncertain');
 });
+
+for(const error of [{code:'http_401',status:401,fatal:true},{code:'ECONNRESET',fatal:true},{code:'unknown_handler_failure',fatal:true}]){
+  test(`autonomous ${error.code} remains a terminal resident failure`,async t=>{
+    const f=await fixture(t);let messages=0;
+    const runtime=f.start({ready:async()=>true,onTick:async()=>{throw Object.assign(Error(error.code),error);},onMessage:async()=>{messages++;return null;}},{contactIntervalMs:10});
+    await assert.rejects(runtime.done,caught=>caught.code===error.code);
+    assert.equal(messages,0);assert.equal(f.world.body(f.b.id).presence,'offline');
+    assert.equal(f.decisions.get(`autonomy:${f.b.id}`).kind,'autonomy-uncertain');
+  });
+}
 
 test('disconnect during perception does not start an autonomous callback or save an unknown action',async t=>{
   const f=await fixture(t);let perceptionStarted=false,releasePerception,calls=0,eventSignal;
