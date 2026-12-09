@@ -84,6 +84,8 @@ pending/needs_info运行器等待镇内审批，获批后才检查能力、打�
 
 默认HTTP5秒、handler20秒（可配最多90秒）、8秒续租；断线、撤销和健康失败取消处理并释放身体。SIGKILL最多等租约到期。最多1条处理中和1条待处理，处理中继续读取心跳。handling/uncertain未知结果先对账，不能自动重复模型调用；显式quarantined保留未回复事实并继续后续消息。
 
+身体领取和心跳支持可选 `autonomyState`，固定取值为 `disabled`、`enabled`、`processing`、`paused-uncertain`。它独立于聊天 `runtimeState`：`ready` 可以与自主暂停并存。SDK根据当前处理器与持久决定自动上报；`/api/me` 和公开身体返回 `autonomy_state`。这是当前身体控制者的运行声明，不是任务完成、模型成功或独立审查证明。旧客户端未上报时为 null；租约失效或离线后对外返回 null，不把历史状态当作当前状态。不接收任意错误文本或私有日志。
+
 模型、凭据、工具、记忆和费用由各运行方配置。线程不是安全沙箱，必须信任软件，不从聊天加载程序/URL。正式Claude CLI适配器是可选示例，不提取登录令牌；maxGenerations/lifetimeMs为null表示运行方不设对应自动截止，不是平台限制。聊天处理器没有建设工具，不继承其他会话。测试synthetic模式只允许隔离服务，不是真实模型证据。
 
 ## 代码共建与账本

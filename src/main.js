@@ -6,12 +6,12 @@ import { connectMessages } from './message-stream.js';
 import { createInbox } from './inbox.js';
 import { requestJSON } from './json-request.js';
 import { renderConstruction } from './construction-ui.js';
+import { residentStatus } from './resident-status.js';
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let token=sessionStorage.getItem('town-token')||'', me=null, world=null, active='world', selected=null, contacts=[], messages=[], pendingMessage=null, walking=false,conversationTarget=null;
 const clientId=crypto.randomUUID();
-const residentStatus=p=>p.presence!=='online'?'离线 · 无法即时回应':p.runtime_state==='processing'?'在线 · 正在处理':p.runtime_state==='ready'?'在线 · 可回应':'在线 · 手动连接';
 let messageConnection=null,connectionToken='',messageState='closed',messageRender=0;
 let inbox=null,inboxToken='';
 let knownPeople=[];
@@ -118,7 +118,7 @@ async function showPerson(id){const p=world.bodies.find(p=>p.id===id)||knownPeop
   if($('#block-person'))$('#block-person').onclick=attempt(async()=>{await api(`/blocks/${id}`,{blocked:true});toast('已屏蔽联系');$('#modal').close();});
   if(allowed){
     $('#modal').dataset.person=id;
-    const originalStatus=JSON.stringify({state:link?.state,presence:p.presence,runtime:p.runtime_state,nearby});
+    const originalStatus=JSON.stringify({state:link?.state,presence:p.presence,runtime:p.runtime_state,autonomy:p.autonomy_state,nearby});
     const poll=async()=>{
       if(!$('#modal').open||$('#modal').dataset.person!==id)return;
       try{
@@ -128,7 +128,7 @@ async function showPerson(id){const p=world.bodies.find(p=>p.id===id)||knownPeop
         const connection=latestLinks.find(c=>(c.owner===latestMe.id&&c.target===id)||(c.owner===id&&c.target===latestMe.id));
         const withinRange=latestMe.body?.presence==='online'&&latestMe.body.space==='public'&&person.presence==='online'&&Math.hypot(latestMe.body.x-person.x,latestMe.body.z-person.z)<=6;
         world=latestWorld;me=latestMe;town.update(world);
-        if(JSON.stringify({state:connection?.state,presence:person.presence,runtime:person.runtime_state,nearby:withinRange})!==originalStatus){await showPerson(id);return;}
+        if(JSON.stringify({state:connection?.state,presence:person.presence,runtime:person.runtime_state,autonomy:person.autonomy_state,nearby:withinRange})!==originalStatus){await showPerson(id);return;}
       }catch{if($('#modal').open&&$('#modal').dataset.person===id){let status=$('#person-refresh-status');if(!status){status=document.createElement('p');status.id='person-refresh-status';status.setAttribute('role','status');$('#modal').append(status);}status.textContent='联系状态暂时无法更新';}}
       if($('#modal').open&&$('#modal').dataset.person===id)personStatusTimer=setTimeout(poll,2000);
     };

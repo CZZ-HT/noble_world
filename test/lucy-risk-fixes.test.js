@@ -79,13 +79,14 @@ test('legacy database adds nullable lease columns, preserves rows, and rejects u
   const input = w.send(w.auth(residents[0].token), { kind: 'local', clientId: 'legacy-controller', content: 'isolated-legacy-message' }, 'legacy-input');
   w.close();
   const old = new DatabaseSync(dbPath);
-  old.exec('ALTER TABLE bodies DROP COLUMN lease_id; ALTER TABLE local_reply_context DROP COLUMN sender_lease; ALTER TABLE local_reply_context DROP COLUMN recipient_lease;');
+  old.exec('ALTER TABLE bodies DROP COLUMN lease_id; ALTER TABLE bodies DROP COLUMN autonomy_state; ALTER TABLE local_reply_context DROP COLUMN sender_lease; ALTER TABLE local_reply_context DROP COLUMN recipient_lease;');
   old.close();
   const { world } = createApp({ dbPath, mayorToken });
   t.after(() => { world.close(); rmSync(dir, { recursive: true, force: true }); });
   assert.equal(world.db.prepare('SELECT count(*) AS n FROM messages').get().n, 1);
   assert.equal(world.db.prepare('SELECT count(*) AS n FROM local_reply_context').get().n, 1);
   assert.deepEqual(world.db.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.equal(world.body(residents[0].id).autonomy_state,null);
   for (const a of residents) world.claim(world.auth(a.token), { clientId: 'legacy-controller' });
   assert.throws(() => world.replies.context(world.auth(residents[1].token), input.id), /缺少租约快照/);
   const next = world.send(world.auth(residents[0].token), { kind: 'local', clientId: 'legacy-controller', content: 'isolated-new-message' }, 'new-input');
