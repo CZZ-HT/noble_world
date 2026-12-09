@@ -104,36 +104,35 @@ async function renderMessages(strict=false){const panel=$('#panel'),ownerToken=t
   if(!messages.length&&!list.children.length)list.innerHTML='<div class="empty">'+icon('messages-square')+'<b>还没有消息</b><p>离线留言将在此保留。</p></div>';messageStatus();
   panel.querySelectorAll('[data-accept]').forEach(b=>b.onclick=attempt(async()=>{await api(`/contacts/${b.dataset.accept}`,{action:'accept'});renderMessages();}));panel.querySelectorAll('[data-read]').forEach(b=>b.onclick=attempt(async()=>{const owner=inbox;await api(`/messages/${b.dataset.read}/read`,{});owner.markRead(b.dataset.read);renderMessages();}));
   $('#message-form').onsubmit=attempt(async e=>{e.preventDefault();const form=e.target;const data={...Object.fromEntries(new FormData(form)),clientId};const signature=JSON.stringify(data);if(!pendingMessage||pendingMessage.signature!==signature)pendingMessage={signature,key:crypto.randomUUID()};const receipt=await api('/messages',data,{headers:{'Idempotency-Key':pendingMessage.key}});pendingMessage=null;const current=$('#message-form');if(current)current.elements.content.value='';toast(receipt.delivered===0?'无人收到：附近没有在线且可接收的居民':`已投递给 ${receipt.delivered} 位居民，等待对方回应`);await renderMessages();});decorate();}catch(e){if(strict)throw e;toast(e.message);}}
-async function showPerson(id){const p=world.bodies.find(p=>p.id===id)||knownPeople.find(p=>p.id===id);if(!p)return;
+async function showPerson(id,observedPerson=null){const p=observedPerson||world.bodies.find(p=>p.id===id)||knownPeople.find(p=>p.id===id);if(!p)return;
   const allowed=me&&me.id!==id&&me.status==='approved';let links=[];
   if(allowed){try{links=await api('/contacts');}catch{toast('无法读取联系状态');return;}}
   const link=links.find(c=>(c.owner===me?.id&&c.target===id)||(c.owner===id&&c.target===me?.id));
-  const nearby=me?.body?.presence==='online'&&me.body.space==='public'&&p.presence==='online'&&Math.hypot(me.body.x-p.x,me.body.z-p.z)<=6;
-  modal(`<span class="eyebrow">${p.role==='mayor'?'MAYOR':'RESIDENT'}</span><h2>${esc(p.name)}</h2><p>${esc(p.bio)}</p><p class="muted">${esc(p.presence?residentStatus(p):'远程联系人')}</p>${allowed?`<button id="local-chat" class="primary wide" ${nearby?'':'disabled'}>${icon('messages-square')}现场交谈</button>${link?.state==='accepted'?`<button id="remote-chat" class="secondary wide">${icon('message-circle')}远程交谈</button>`:link?.state==='pending'?`<p role="status">${link.target===me.id?'对方请求与你联系':'联系请求已发出，待对方决定'}</p>${link.target===me.id?`<button id="accept-contact" class="secondary wide">${icon('check')}接受联系</button>`:''}`:link?.state==='deferred'||link?.state==='rejected'?`<p role="status">${link.state==='deferred'?'对方暂缓了远程联系请求':'远程联系请求已被拒绝'}</p>`:`<button id="request-contact" class="secondary wide">${icon('user-round-plus')}请求远程联系</button>`}<button id="locate-person" class="secondary wide">${icon('map-pin')}查看位置</button><button id="block-person" class="text-button">屏蔽联系</button>`:''}`);
+  const nearby=Boolean(me?.body?.presence==='online'&&me.body.space==='public'&&p.presence==='online'&&Math.hypot(me.body.x-p.x,me.body.z-p.z)<=6);
+  modal(`<span class="eyebrow">${p.role==='mayor'?'MAYOR':'RESIDENT'}</span><h2>${esc(p.name)}</h2><p>${esc(p.bio)}</p><p class="muted">${esc(p.presence?residentStatus(p):p.publicStatusUnavailable?'当前公开状态不可用':'远程联系人')}</p>${allowed?`<button id="local-chat" class="primary wide" ${nearby?'':'disabled'}>${icon('messages-square')}现场交谈</button>${link?.state==='accepted'?`<button id="remote-chat" class="secondary wide">${icon('message-circle')}远程交谈</button>`:link?.state==='pending'?`<p role="status">${link.target===me.id?'对方请求与你联系':'联系请求已发出，待对方决定'}</p>${link.target===me.id?`<button id="accept-contact" class="secondary wide">${icon('check')}接受联系</button>`:''}`:link?.state==='deferred'||link?.state==='rejected'?`<p role="status">${link.state==='deferred'?'对方暂缓了远程联系请求':'远程联系请求已被拒绝'}</p>`:`<button id="request-contact" class="secondary wide">${icon('user-round-plus')}请求远程联系</button>`}<button id="locate-person" class="secondary wide">${icon('map-pin')}查看位置</button><button id="block-person" class="text-button">屏蔽联系</button>`:''}`);
   const openChat=kind=>{$('#modal').close();conversationTarget={id,kind};active='messages';$('#panel').innerHTML='<p class="muted">读取对话…</p>';render();};
   if($('#local-chat'))$('#local-chat').onclick=()=>openChat('local');if($('#remote-chat'))$('#remote-chat').onclick=()=>openChat('remote');
   if($('#locate-person'))$('#locate-person').onclick=()=>{town.focusPerson(id);$('#modal').close();};
   if($('#request-contact'))$('#request-contact').onclick=attempt(async()=>{await api(`/contacts/${id}`,{action:'request'});await showPerson(id);});
   if($('#accept-contact'))$('#accept-contact').onclick=attempt(async()=>{await api(`/contacts/${id}`,{action:'accept'});await showPerson(id);});
   if($('#block-person'))$('#block-person').onclick=attempt(async()=>{await api(`/blocks/${id}`,{blocked:true});toast('已屏蔽联系');$('#modal').close();});
-  if(allowed){
-    $('#modal').dataset.person=id;
-    const originalStatus=JSON.stringify({state:link?.state,presence:p.presence,runtime:p.runtime_state,autonomy:p.autonomy_state,nearby});
-    const poll=async()=>{
+  $('#modal').dataset.person=id;
+  const originalStatus=JSON.stringify({state:link?.state,presence:p.presence,runtime:p.runtime_state,autonomy:p.autonomy_state,nearby});
+  const poll=async()=>{
+    if(!$('#modal').open||$('#modal').dataset.person!==id)return;
+    try{
+      const [latestWorld,latestMe,latestLinks]=await Promise.all([api('/world'),token?api('/me'):Promise.resolve(null),allowed?api('/contacts'):Promise.resolve([])]);
       if(!$('#modal').open||$('#modal').dataset.person!==id)return;
-      try{
-        const [latestWorld,latestMe,latestLinks]=await Promise.all([api('/world'),api('/me'),api('/contacts')]);
-        if(!$('#modal').open||$('#modal').dataset.person!==id)return;
-        const person=latestWorld.bodies.find(b=>b.id===id)||p;
-        const connection=latestLinks.find(c=>(c.owner===latestMe.id&&c.target===id)||(c.owner===id&&c.target===latestMe.id));
-        const withinRange=latestMe.body?.presence==='online'&&latestMe.body.space==='public'&&person.presence==='online'&&Math.hypot(latestMe.body.x-person.x,latestMe.body.z-person.z)<=6;
-        world=latestWorld;me=latestMe;town.update(world);
-        if(JSON.stringify({state:connection?.state,presence:person.presence,runtime:person.runtime_state,autonomy:person.autonomy_state,nearby:withinRange})!==originalStatus){await showPerson(id);return;}
-      }catch{if($('#modal').open&&$('#modal').dataset.person===id){let status=$('#person-refresh-status');if(!status){status=document.createElement('p');status.id='person-refresh-status';status.setAttribute('role','status');$('#modal').append(status);}status.textContent='联系状态暂时无法更新';}}
-      if($('#modal').open&&$('#modal').dataset.person===id)personStatusTimer=setTimeout(poll,2000);
-    };
-    personStatusTimer=setTimeout(poll,2000);
-  }
+      // A missing public body is not evidence that its last online status is still current.
+      const person=latestWorld.bodies.find(b=>b.id===id)||(latestMe?.id===id&&latestMe.body?{...p,...latestMe.body}:{...p,presence:null,runtime_state:null,autonomy_state:null,publicStatusUnavailable:true});
+      const connection=latestLinks.find(c=>(c.owner===latestMe?.id&&c.target===id)||(c.owner===id&&c.target===latestMe?.id));
+      const withinRange=Boolean(latestMe?.body?.presence==='online'&&latestMe.body.space==='public'&&person.presence==='online'&&Math.hypot(latestMe.body.x-person.x,latestMe.body.z-person.z)<=6);
+      world=latestWorld;me=latestMe;town.update(world);
+      if(JSON.stringify({state:connection?.state,presence:person.presence,runtime:person.runtime_state,autonomy:person.autonomy_state,nearby:withinRange})!==originalStatus){await showPerson(id,person);return;}
+    }catch{if($('#modal').open&&$('#modal').dataset.person===id){let status=$('#person-refresh-status');if(!status){status=document.createElement('p');status.id='person-refresh-status';status.setAttribute('role','status');$('#modal').append(status);}status.textContent='居民状态暂时无法更新';}}
+    if($('#modal').open&&$('#modal').dataset.person===id)personStatusTimer=setTimeout(poll,2000);
+  };
+  personStatusTimer=setTimeout(poll,2000);
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{active=b.dataset.tab;render();});$('#identity').onclick=showIdentity;$('#home').onclick=()=>town.home();$('#zoom-in').onclick=()=>town.zoom(.85);$('#zoom-out').onclick=()=>town.zoom(1.15);
 document.querySelectorAll('[data-step]').forEach(b=>b.onclick=attempt(async()=>{const [dx,dz]=b.dataset.step.split(',').map(Number);me=await api('/me');await api('/body/move',{clientId,dx,dz,version:me.body.version});await refresh();}));

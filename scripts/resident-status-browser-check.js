@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { civicFixture } from '../test/civic-fixture.js';
 
 const f=await civicFixture();
-const output=resolve('docs/evidence/resident-status');mkdirSync(output,{recursive:true});
+const output=resolve(process.env.TOWN_BROWSER_EVIDENCE_DIR||'docs/evidence/resident-status');mkdirSync(output,{recursive:true});
 let browser;
 const report={synthetic:true,modelInvoked:false,checks:[],errors:[]};
 try{
@@ -13,7 +13,11 @@ try{
   await f.request('/body/claim',resident.token,{clientId:'fixture',runtimeState:'ready',autonomyState:'paused-uncertain'});
   browser=await chromium.launch({headless:true,...(process.env.TOWN_BROWSER_EXECUTABLE?{executablePath:process.env.TOWN_BROWSER_EXECUTABLE}:{})});
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  const anonymousPrivateRequests=[];
+  page.on('request',request=>{if(['/api/me','/api/contacts'].includes(new URL(request.url()).pathname))anonymousPrivateRequests.push(request.url());});
   page.on('pageerror',error=>report.errors.push(error.message));
+  const heartbeat=async autonomyState=>{assert.equal((await f.request('/body/heartbeat',resident.token,{clientId:'fixture',runtimeState:'ready',autonomyState})).status,200);};
+  const waitStatus=async(page,text)=>page.locator('#modal .muted').getByText(text,{exact:false}).waitFor({timeout:8000});
   await page.goto(f.url);
   const row=page.locator(`[data-person="${resident.id}"]`);
   await row.getByText('自主行动暂停 · 结果待核对',{exact:false}).waitFor();
@@ -29,13 +33,63 @@ try{
   assert.ok(box&&box.x>=0&&box.x+box.width<=390);
   await page.screenshot({path:resolve(output,'mobile.png'),fullPage:true});
   report.checks.push('mobile_status_fits');
-  await page.keyboard.press('Escape');
+  await heartbeat('enabled');
+  await waitStatus(page,'自主行动待命');
+  report.checks.push('anonymous_modal_updates_without_reload');
   await f.request('/body/leave',resident.token,{clientId:'fixture'});
-  await page.reload();
-  await row.getByText('离线 · 无法即时回应',{exact:false}).waitFor();
+  await waitStatus(page,'离线 · 无法即时回应');
+  assert.equal((await page.locator('#modal .muted').innerText()).includes('自主行动'),false);
+  report.checks.push('anonymous_modal_offline_without_reload');
+  await f.request('/body/claim',resident.token,{clientId:'fixture',runtimeState:'ready',autonomyState:'paused-uncertain'});
+  await waitStatus(page,'自主行动暂停');
+  f.world.db.prepare('UPDATE bodies SET space=? WHERE person=?').run(`room:${resident.id}`,resident.id);
+  await waitStatus(page,'当前公开状态不可用');
+  assert.equal((await page.locator('#modal .muted').innerText()).includes('在线'),false);
+  report.checks.push('anonymous_modal_discards_missing_public_body');
+  assert.deepEqual(anonymousPrivateRequests,[]);
+  report.checks.push('anonymous_never_requests_private_endpoints');
+  await page.keyboard.press('Escape');
+  f.world.db.prepare("UPDATE bodies SET space='public' WHERE person=?").run(resident.id);
+  await f.request('/body/leave',resident.token,{clientId:'fixture'});
+  await row.getByText('离线 · 无法即时回应',{exact:false}).waitFor({timeout:8000});
   assert.equal((await row.innerText()).includes('自主行动暂停'),false);
   report.checks.push('offline_hides_historical_autonomy');
+
+  await f.request('/body/claim',resident.token,{clientId:'fixture',runtimeState:'ready',autonomyState:'paused-uncertain'});
+  const self=await browser.newPage({viewport:{width:390,height:844}});
+  self.on('pageerror',error=>report.errors.push(error.message));
+  await self.addInitScript(token=>sessionStorage.setItem('town-token',token),resident.token);
+  await self.goto(f.url);
+  await self.locator(`[data-person="${resident.id}"]`).click();
+  await waitStatus(self,'自主行动暂停');
+  await heartbeat('enabled');await waitStatus(self,'自主行动待命');
+  report.checks.push('self_modal_updates_without_reload');
+  f.world.db.prepare('UPDATE bodies SET space=? WHERE person=?').run(`room:${resident.id}`,resident.id);
+  await heartbeat('paused-uncertain');await waitStatus(self,'自主行动暂停');
+  report.checks.push('self_modal_uses_own_status_outside_public_world');
+  f.world.db.prepare("UPDATE bodies SET space='public' WHERE person=?").run(resident.id);
+  await f.request('/body/leave',resident.token,{clientId:'fixture'});
+  await waitStatus(self,'离线 · 无法即时回应');
+  assert.equal((await self.locator('#modal .muted').innerText()).includes('自主行动'),false);
+  report.checks.push('self_modal_offline_without_reload');
+  await self.screenshot({path:resolve(output,'self-offline-mobile.png'),fullPage:true});
+
+  const viewer=await f.resident('Status viewer fixture');
+  await f.request('/body/claim',resident.token,{clientId:'fixture',runtimeState:'ready',autonomyState:'enabled'});
+  const other=await browser.newPage();
+  other.on('pageerror',error=>report.errors.push(error.message));
+  await other.addInitScript(token=>sessionStorage.setItem('town-token',token),viewer.token);
+  await other.goto(f.url);await other.locator(`[data-person="${resident.id}"]`).click();
+  await waitStatus(other,'自主行动待命');
+  await heartbeat('paused-uncertain');await waitStatus(other,'自主行动暂停');
+  report.checks.push('other_resident_modal_still_updates');
+  f.world.db.prepare('UPDATE bodies SET space=? WHERE person=?').run(`room:${resident.id}`,resident.id);
+  await waitStatus(other,'当前公开状态不可用');
+  assert.equal(await other.locator('#local-chat').isDisabled(),true);
+  report.checks.push('missing_public_body_disables_local_chat');
   assert.deepEqual(report.errors,[]);report.passed=true;
+}catch(error){
+  report.passed=false;report.failure=error.message;throw error;
 }finally{
   await browser?.close();await f.close();
   writeFileSync(resolve(output,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
