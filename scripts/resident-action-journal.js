@@ -5,16 +5,36 @@ import {isAbsolute,dirname} from 'node:path';
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const tools=new Set(['town_github_identity_challenge','town_github_identity_verify','town_reply','town_contact','town_send_remote','town_profile','town_propose_task','town_claim_task','town_release_task','town_report_work']);
+const actionEnums={town_contact:new Set(['request','accept','reject','defer']),town_report_work:new Set(['selected','working','uncertain','submitted','paused'])};
+const repositoryName=value=>typeof value==='string'&&/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)?value:null;
 function receiptMetadata(value){
   const result={};
   for(const key of ['id','input','challengeId'])if(typeof value?.[key]==='string'&&uuid.test(value[key]))result[key]=value[key];
   for(const key of ['seq','delivered','pullNumber'])if(Number.isSafeInteger(value?.[key])&&value[key]>=0)result[key]=value[key];
+  if(Number.isSafeInteger(value?.github_id)&&value.github_id>0)result.github_id=value.github_id;
+  if(typeof value?.login==='string'&&/^[A-Za-z0-9-]{1,39}$/.test(value.login))result.login=value.login;
+  if(typeof value?.gist==='string'&&/^[a-f0-9]{32}$/.test(value.gist))result.gist=value.gist;
+  if(typeof value?.bound==='boolean')result.bound=value.bound;
+  const repository=repositoryName(value?.repository);
+  if(repository)result.repository=repository;
+  if(Number.isSafeInteger(value?.issue)&&value.issue>0)result.issue=value.issue;
+  if(actionEnums.town_report_work.has(value?.state))result.state=value.state;
+  if(typeof value?.pullUrl==='string'&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/.test(value.pullUrl))result.pullUrl=value.pullUrl;
   return result;
 }
-function targetMetadata(args){
+function targetMetadata(tool,args){
   const target={};
   for(const key of ['residentId','taskId','messageId','requestId'])if(typeof args?.[key]==='string'&&(uuid.test(args[key])||key==='taskId'&&args[key]==='build-world'))target[key]=args[key];
+  if(tool==='town_contact'&&actionEnums.town_contact.has(args?.action))target.action=args.action;
+  if(typeof args?.challengeId==='string'&&uuid.test(args.challengeId))target.challengeId=args.challengeId;
+  if(typeof args?.gistId==='string'&&/^[a-f0-9]{32}$/.test(args.gistId))target.gistId=args.gistId;
+  if(typeof args?.login==='string'&&/^[A-Za-z0-9-]{1,39}$/.test(args.login))target.login=args.login;
+  const repository=repositoryName(args?.repository);
+  if(repository)target.repository=repository;
   if(Number.isSafeInteger(args?.issue)&&args.issue>0)target.issue=args.issue;
+  if(actionEnums.town_report_work.has(args?.state))target.state=args.state;
+  if(Number.isSafeInteger(args?.pullNumber)&&args.pullNumber>0)target.pullNumber=args.pullNumber;
+  if(typeof args?.pullUrl==='string'&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/.test(args.pullUrl))target.pullUrl=args.pullUrl;
   return target;
 }
 
@@ -44,7 +64,7 @@ export function openActionJournal(path,identity){
   const begin=(run,tool,args)=>{
     if(closing)throw Error('action_journal_closed');
     if(typeof run!=='string'||!run||run.length>200||!tools.has(tool))throw Error('invalid_action_context');
-    const action=randomUUID(),target=targetMetadata(args);append(action,run,tool,'started',target);return {action,run,tool,target};
+    const action=randomUUID(),target=targetMetadata(tool,args);append(action,run,tool,'started',target);return {action,run,tool,target};
   };
   return {
     begin,

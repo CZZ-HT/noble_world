@@ -80,6 +80,38 @@ test('MCP never starts a mutation when the action journal cannot persist its sta
   assert.equal(JSON.stringify(result).includes('disk-full-private-path'),false);
 });
 
+test('MCP journal distinguishes contact decisions, verified Gists and submitted work targets',async t=>{
+  const repository='example/town',gist={id:'b'.repeat(32),public:true,owner:{login:'fixture-resident',id:987},files:{'noble-world-identity.txt':{content:''}}};
+  const f=await civicFixture({githubIdentity:{fetchImpl:async()=>Response.json(gist)},githubConstruction:{repository,fetchImpl:async url=>{
+    const path=new URL(url).pathname;
+    return Response.json(path===`/repos/${repository}`?{full_name:repository,private:false}:path.endsWith('/issues')?[{number:17,title:'Public task',body:'Isolated task',state:'open'}]:[]);
+  }}});t.after(()=>f.close());await f.world.construction.sync();
+  const resident=await f.resident(),requester=await f.resident('Requesting resident');
+  await f.request(`/contacts/${resident.id}`,requester.token,{action:'request'});
+  const journal=openActionJournal(join(f.dir,'journal.sqlite'),`${f.url}:${resident.id}`),run='session:7:autonomy';t.after(()=>journal.close());
+  const server=await createResidentMcp({baseUrl:f.url,credentials:resident,actionRun:run,actionJournal:journal,allowedTools:['town_contact','town_github_identity_challenge','town_github_identity_verify','town_report_work']});
+  const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js');
+  const [clientTransport,serverTransport]=InMemoryTransport.createLinkedPair(),client=new Client({name:'routing-evidence',version:'1'});
+  t.after(async()=>{await client.close();await server.close();});
+  await server.connect(serverTransport);await client.connect(clientTransport);
+  assert.equal(json(await client.callTool({name:'town_contact',arguments:{residentId:requester.id,action:'defer'}})).ok,true);
+  assert.equal(json(await client.callTool({name:'town_contact',arguments:{residentId:requester.id,action:'accept'}})).ok,true);
+  const challenge=json(await client.callTool({name:'town_github_identity_challenge',arguments:{}}));
+  gist.files['noble-world-identity.txt'].content=challenge.nonce;
+  const proof={challengeId:challenge.id,login:gist.owner.login,gistId:gist.id};
+  assert.equal(json(await client.callTool({name:'town_github_identity_verify',arguments:proof})).github_id,987);
+  const work={repository,issue:17,state:'submitted',pullNumber:23,pullUrl:`https://github.com/${repository}/pull/23`};
+  assert.deepEqual(json(await client.callTool({name:'town_report_work',arguments:work})),{...work,detail:null});
+  const events=journal.list(run),done=events.filter(event=>event.state==='succeeded');
+  assert.deepEqual(done.filter(event=>event.tool==='town_contact').map(event=>event.target),[{residentId:requester.id,action:'defer'},{residentId:requester.id,action:'accept'}]);
+  assert.deepEqual(done.find(event=>event.tool==='town_github_identity_verify').target,proof);
+  assert.deepEqual(done.find(event=>event.tool==='town_github_identity_verify').receipt,{github_id:987,login:gist.owner.login,gist:gist.id,bound:true});
+  assert.deepEqual(done.find(event=>event.tool==='town_report_work').target,work);
+  assert.deepEqual(done.find(event=>event.tool==='town_report_work').receipt,work);
+  assert.equal(JSON.stringify(events).includes(challenge.nonce),false);
+  assert.equal(JSON.stringify(events).includes(resident.token),false);
+});
+
 test('MCP setup rejects a mayor identity and insecure non-loopback origin',async()=>{
   await assert.rejects(createResidentMcp({baseUrl:'http://example.com',credentials:{id:'x',token:'synthetic'}}),/town_secure_origin_required/);
   await assert.rejects(createResidentMcp({baseUrl:'http://127.0.0.1:4317',credentials:{id:'mayor',token:'synthetic'},fetchImpl:async()=>Response.json({id:'mayor',role:'mayor'})}),/town_resident_identity_required/);
