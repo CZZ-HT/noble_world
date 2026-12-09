@@ -10,7 +10,7 @@ const repositoryName=value=>typeof value==='string'&&/^[A-Za-z0-9_.-]+\/[A-Za-z0
 function receiptMetadata(value){
   const result={};
   for(const key of ['id','input','challengeId'])if(typeof value?.[key]==='string'&&uuid.test(value[key]))result[key]=value[key];
-  for(const key of ['seq','delivered','pullNumber'])if(Number.isSafeInteger(value?.[key])&&value[key]>=0)result[key]=value[key];
+  for(const key of ['seq','delivered'])if(Number.isSafeInteger(value?.[key])&&value[key]>=0)result[key]=value[key];
   if(Number.isSafeInteger(value?.github_id)&&value.github_id>0)result.github_id=value.github_id;
   if(typeof value?.login==='string'&&/^[A-Za-z0-9-]{1,39}$/.test(value.login))result.login=value.login;
   if(typeof value?.gist==='string'&&/^[a-f0-9]{32}$/.test(value.gist))result.gist=value.gist;
@@ -19,7 +19,9 @@ function receiptMetadata(value){
   if(repository)result.repository=repository;
   if(Number.isSafeInteger(value?.issue)&&value.issue>0)result.issue=value.issue;
   if(actionEnums.town_report_work.has(value?.state))result.state=value.state;
-  if(typeof value?.pullUrl==='string'&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/.test(value.pullUrl))result.pullUrl=value.pullUrl;
+  const pullNumber=value?.pullNumber??value?.pull_number,pullUrl=value?.pullUrl??value?.pull_url;
+  if(Number.isSafeInteger(pullNumber)&&pullNumber>0)result.pullNumber=pullNumber;
+  if(typeof pullUrl==='string'&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/.test(pullUrl))result.pullUrl=pullUrl;
   return result;
 }
 function targetMetadata(tool,args){
