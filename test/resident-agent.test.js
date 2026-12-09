@@ -139,11 +139,23 @@ test('resident deferral is visible in town and is not retried as another model i
 
 test('persisted pre-protocol deferral is synchronized to town without calling model again',async t=>{
   const f=await fixture(t);f.world.db.prepare('DELETE FROM contacts').run();
-  const request=f.world.contact(f.world.auth(f.a.token),f.b.id,'request');
+  f.world.contact(f.world.auth(f.a.token),f.b.id,'request');
   const key=`contact:${f.a.id}:${f.b.id}`;f.decisions.save(key,0,'contact-deferred');let modelCalls=0;
-  const runtime=f.start({ready:async()=>true,onContactRequest:async()=>{modelCalls++;return 'accept';},onMessage:async()=>null},{contactIntervalMs:20});
+  let releaseResponse,responseHeld=false;
+  const responseGate=new Promise(resolve=>{releaseResponse=resolve;});
+  const fetchImpl=async(url,options)=>{
+    const response=await fetch(url,options);
+    if(options.method==='POST'&&url.pathname===`/api/contacts/${f.a.id}`){responseHeld=true;await responseGate;}
+    return response;
+  };
+  const runtime=f.start({ready:async()=>true,onContactRequest:async()=>{modelCalls++;return 'accept';},onMessage:async()=>null},{contactIntervalMs:20,fetchImpl});
+  t.after(releaseResponse);
   await until(()=>f.world.body(f.b.id).presence==='online');
-  await until(()=>f.world.connections(f.world.auth(f.a.token))[0]?.state==='deferred');
+  await until(()=>responseHeld);
+  assert.equal(f.world.connections(f.world.auth(f.a.token))[0]?.state,'deferred');
+  assert.equal(f.decisions.get(key).kind,'contact-deferred');assert.equal(modelCalls,0);
+  releaseResponse();
+  await until(()=>f.decisions.get(key)?.kind==='contact-done');
   assert.equal(f.decisions.get(key).kind,'contact-done');assert.equal(modelCalls,0);
   assert.equal(f.world.connections(f.world.auth(f.b.token))[0].state,'deferred');await runtime.stop();
 });
