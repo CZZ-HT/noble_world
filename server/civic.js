@@ -85,6 +85,10 @@ export class Civic {
       CREATE TABLE IF NOT EXISTS civic_mayor_confirmations(version INTEGER PRIMARY KEY REFERENCES civic_versions(id), actor TEXT NOT NULL, report_hash TEXT NOT NULL, report_summary TEXT NOT NULL, report_reviewer TEXT NOT NULL, target_head TEXT NOT NULL, created TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS civic_ledger(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK(kind IN ('fund','reward')), actor TEXT NOT NULL, recipient TEXT, amount INTEGER NOT NULL CHECK(amount>0), contribution TEXT UNIQUE REFERENCES civic_completions(contribution), reference TEXT NOT NULL UNIQUE, note TEXT NOT NULL, created TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS civic_github_work(person TEXT NOT NULL REFERENCES people(id), repository TEXT NOT NULL, issue INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT, pull_number INTEGER, pull_url TEXT, updated TEXT NOT NULL, PRIMARY KEY(person,repository,issue));
+      CREATE TABLE IF NOT EXISTS civic_task_work_events(id TEXT PRIMARY KEY,task TEXT NOT NULL REFERENCES civic_tasks(id),person TEXT NOT NULL REFERENCES people(id),state TEXT NOT NULL,detail TEXT,pull_number INTEGER,pull_url TEXT,created TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS civic_task_work_events_latest ON civic_task_work_events(task,created DESC,id DESC);
+      CREATE TRIGGER IF NOT EXISTS civic_task_work_no_update BEFORE UPDATE ON civic_task_work_events BEGIN SELECT RAISE(ABORT,'append-only task progress'); END;
+      CREATE TRIGGER IF NOT EXISTS civic_task_work_no_delete BEFORE DELETE ON civic_task_work_events BEGIN SELECT RAISE(ABORT,'append-only task progress'); END;
       CREATE TRIGGER IF NOT EXISTS civic_ledger_no_update BEFORE UPDATE ON civic_ledger BEGIN SELECT RAISE(ABORT,'append-only ledger'); END;
       CREATE TRIGGER IF NOT EXISTS civic_ledger_no_delete BEFORE DELETE ON civic_ledger BEGIN SELECT RAISE(ABORT,'append-only ledger'); END;
     `);
@@ -118,7 +122,7 @@ export class Civic {
       FROM civic_tasks t JOIN civic_task_details d ON d.task=t.id JOIN people p ON p.id=d.proposer
       LEFT JOIN civic_task_claims c ON c.task=t.id AND c.state='active' ORDER BY d.created,t.id`).all();
     const claim=p?this.db.prepare("SELECT task FROM civic_task_claims WHERE person=? AND state='active'").get(p.id):null;
-    return tasks.map(t=>({...t,repoIdentity:t.repo_identity,accepted:!!(p&&this.db.prepare('SELECT 1 FROM civic_acceptances WHERE task=? AND person=?').get(t.id,p.id)),reviewerReady:!!this.world.lucyHash,reviewerLinked:!!this.db.prepare("SELECT 1 FROM civic_reviewer_subject WHERE reviewer='lucy'").get(),claimedByMe:!!(p&&t.claimant===p.id),activeTask:claim?.task||null,available:t.state==='open'&&!t.claimant}));
+    return tasks.map(t=>({...t,work:this.taskWork(t.id),repoIdentity:t.repo_identity,accepted:!!(p&&this.db.prepare('SELECT 1 FROM civic_acceptances WHERE task=? AND person=?').get(t.id,p.id)),reviewerReady:!!this.world.lucyHash,reviewerLinked:!!this.db.prepare("SELECT 1 FROM civic_reviewer_subject WHERE reviewer='lucy'").get(),claimedByMe:!!(p&&t.claimant===p.id),activeTask:claim?.task||null,available:t.state==='open'&&!t.claimant}));
   }
   overview(p,id='build-world') { return this.catalog(p).find(task=>task.id===id) || null; }
   activity(limit=30) {
@@ -132,6 +136,30 @@ export class Civic {
     ) ORDER BY created DESC,id DESC LIMIT ?`).all(safeLimit);
   }
   githubWork(p){this.resident(p);return this.db.prepare(`SELECT e.repository,e.issue,e.state,e.detail,e.pull_number,e.pull_url,e.created updated FROM civic_github_work_events e JOIN (SELECT max(rowid) seq FROM civic_github_work_events WHERE person=? GROUP BY repository,issue) latest ON latest.seq=e.rowid ORDER BY e.rowid DESC LIMIT 100`).all(p.id);}
+  githubWorkPublic(){return this.db.prepare(`SELECT e.repository,e.issue,e.state,e.detail,e.pull_number,e.pull_url,e.created updated,p.id residentId,p.name resident FROM civic_github_work_events e JOIN people p ON p.id=e.person JOIN (SELECT max(rowid) seq FROM civic_github_work_events GROUP BY person,repository,issue) latest ON latest.seq=e.rowid WHERE p.status='approved' AND e.repository=? ORDER BY e.rowid DESC`).all(this.world.construction?.repository||'');}
+  taskWork(taskId){
+    this.taskById(taskId);
+    return this.db.prepare(`SELECT e.state,e.detail,e.pull_number,e.pull_url,e.created updated,p.id residentId,p.name resident FROM civic_task_work_events e JOIN people p ON p.id=e.person JOIN (SELECT max(rowid) seq FROM civic_task_work_events WHERE task=? GROUP BY person) latest ON latest.seq=e.rowid WHERE p.status='approved' ORDER BY e.rowid DESC`).all(taskId);
+  }
+  reportTaskWork(p,taskId,data){
+    this.resident(p);const task=this.taskById(taskId);
+    ensure(task.state!=='completed',409,'任务已完成，不能继续报告进度');
+    ensure(data&&Object.keys(data).every(key=>['state','detail','pullNumber','pullUrl'].includes(key)),400,'只接受固定状态、阻点代码和公开PR编号');
+    ensure(['selected','working','uncertain','submitted','paused'].includes(data.state),400,'无效建设状态');
+    const details=new Set(['model_failed','timeout','cancelled','github_unavailable','base_stale','manual_review_required']);
+    const detail=data.detail===undefined?null:data.detail;
+    ensure(detail===null||details.has(detail),400,'无效阻点代码');
+    const pullNumber=data.pullNumber===undefined?null:Number(data.pullNumber),pullUrl=data.pullUrl===undefined?null:text(data.pullUrl,500);
+    if(data.state==='submitted')ensure(Number.isSafeInteger(pullNumber)&&pullNumber>0&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/.test(pullUrl||'')&&pullUrl.endsWith(`/pull/${pullNumber}`)&&(!this.world.construction||pullUrl===`https://github.com/${this.world.construction.repository}/pull/${pullNumber}`),400,'提交状态必须关联建设仓库的公开GitHub PR');
+    else ensure(pullNumber===null&&pullUrl===null,400,'非提交状态不得附带PR地址');
+    return this.world.transaction(()=>{
+      const previous=this.db.prepare('SELECT * FROM civic_task_work_events WHERE task=? AND person=? ORDER BY rowid DESC LIMIT 1').get(taskId,p.id);
+      if(previous&&previous.state===data.state&&previous.detail===detail&&previous.pull_number===pullNumber&&previous.pull_url===pullUrl)return {taskId,state:data.state,detail,pullNumber,pullUrl,updated:previous.created};
+      const created=now();this.db.prepare('INSERT INTO civic_task_work_events VALUES(?,?,?,?,?,?,?,?)').run(randomUUID(),taskId,p.id,data.state,detail,pullNumber,pullUrl,created);
+      this.world.log(p.id,'civic.task_work.reported',data.state);
+      return {taskId,state:data.state,detail,pullNumber,pullUrl,updated:created};
+    });
+  }
   updateGitHubWork(p,data){
     this.resident(p);
     ensure(data&&Object.keys(data).every(key=>['repository','issue','state','detail','pullNumber','pullUrl'].includes(key)),400,'只接受建设状态和公开PR编号');

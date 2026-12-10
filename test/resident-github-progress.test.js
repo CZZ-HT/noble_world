@@ -75,3 +75,39 @@ test('same-millisecond work events have one latest status and preserve the submi
   assert.equal(repeated.status,200);assert.equal(repeated.data.state,'submitted');
   assert.equal(f.world.db.prepare('SELECT count(*) n FROM civic_github_work_events WHERE person=?').get(resident.id).n,2);
 });
+
+test('public construction view shows real resident reports while writes stay resident-owned',async t=>{
+  const f=await civicFixture({githubConstruction:{repository,fetchImpl:provider()}});t.after(()=>f.close());await f.world.construction.sync();
+  const owner=await f.resident('进度报告居民'),viewer=await f.resident('进度查看居民');
+  const before=(await f.request('/construction')).data;
+  assert.deepEqual(before.work,[]);assert.ok(before.issues.some(issue=>issue.number===7));
+  assert.equal((await f.request(`/tasks/${encodeURIComponent('build-world')}/work`,owner.token,{state:'blocked',detail:'base_stale'})).status,400);
+  assert.equal((await f.request(`/tasks/${encodeURIComponent('build-world')}/work`,null,{state:'working'})).status,401);
+  const reported=await f.request('/github-work',owner.token,{repository,issue:7,state:'uncertain',detail:'manual_review_required'});
+  assert.equal(reported.status,200);
+  const board=(await f.request('/construction')).data,progress=board.work.find(row=>row.residentId===owner.id);
+  assert.deepEqual({repository:progress.repository,issue:progress.issue,state:progress.state,detail:progress.detail,resident:progress.resident},{repository,issue:7,state:'uncertain',detail:'manual_review_required',resident:'进度报告居民'});
+  assert.equal((await f.request('/github-work',viewer.token)).data.length,0);
+  assert.equal(JSON.stringify(board).includes(owner.token),false);
+  assert.equal(JSON.stringify(board).includes('凭据'),false);
+});
+
+test('resident task progress is visible in civic catalog without claiming or completion',async t=>{
+  const f=await civicFixture({githubConstruction:{repository,fetchImpl:provider()}});t.after(()=>f.close());
+  const owner=await f.resident('任务进度居民'),viewer=await f.resident('任务查看居民');
+  const pending=await f.resident('待审批报告居民',false);
+  assert.equal((await f.request('/tasks/build-world/work',pending.token,{state:'working'})).status,403);
+  assert.equal((await f.request('/tasks/build-world/work',owner.token,{state:'working',person:viewer.id})).status,400);
+  assert.equal((await f.request('/tasks/build-world/work',owner.token,{state:'uncertain',detail:'private model text'})).status,400);
+  const task=(await f.request('/tasks',owner.token)).data.find(row=>row.id==='build-world');
+  const before=(await f.request('/construction')).data.tasks.find(row=>row.id==='build-world');
+  assert.deepEqual(before.work,[]);
+  const blocked=await f.request(`/tasks/${encodeURIComponent(task.id)}/work`,owner.token,{state:'uncertain',detail:'base_stale'});
+  assert.equal(blocked.status,200);
+  const visible=(await f.request('/construction')).data.tasks.find(row=>row.id===task.id).work;
+  assert.equal(visible.length,1);assert.equal(visible[0].resident,'任务进度居民');assert.equal(visible[0].state,'uncertain');assert.equal(visible[0].detail,'base_stale');
+  assert.equal((await f.request('/tasks',viewer.token)).data.find(row=>row.id===task.id).claimedByMe,false);
+  assert.equal((await f.request('/tasks/build-world/work',owner.token,{state:'submitted',pullNumber:19,pullUrl:'https://evil.invalid/pull/19'})).status,400);
+  assert.equal(f.world.civic.catalog(null).find(row=>row.id===task.id).state,'open');
+  assert.equal(f.world.db.prepare('SELECT count(*) AS n FROM civic_task_work_events WHERE person=?').get(owner.id).n,1);
+});

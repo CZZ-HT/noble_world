@@ -128,6 +128,25 @@ test('MCP journal distinguishes contact decisions, verified Gists and submitted 
   assert.equal(JSON.stringify(events).includes(resident.token),false);
 });
 
+test('MCP exposes the resident task progress write through the bounded public feed',async t=>{
+  const f=await civicFixture();t.after(()=>f.close());
+  const resident=await f.resident('MCP进度居民'),viewer=await f.resident('MCP查看居民');
+  const journal=openActionJournal(join(f.dir,'task-work.sqlite'),`${f.url}:${resident.id}`);t.after(()=>journal.close());
+  const server=await createResidentMcp({baseUrl:f.url,credentials:resident,actionJournal:journal,actionRun:'isolated-task-report',allowedTools:['town_report_task_work']});
+  const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js');
+  const [clientTransport,serverTransport]=InMemoryTransport.createLinkedPair(),client=new Client({name:'task-progress-report',version:'1'});
+  t.after(async()=>{await client.close();await server.close();});
+  await server.connect(serverTransport);await client.connect(clientTransport);
+  const result=json(await client.callTool({name:'town_report_task_work',arguments:{taskId:'build-world',state:'uncertain',detail:'manual_review_required'}}));
+  assert.equal(result.taskId,'build-world');assert.equal(result.state,'uncertain');
+  const publicTask=(await f.request('/construction')).data.tasks.find(task=>task.id==='build-world');
+  assert.equal(publicTask.work[0].resident,'MCP进度居民');assert.equal(publicTask.work[0].detail,'manual_review_required');
+  assert.equal((await f.request('/tasks',viewer.token)).data.find(task=>task.id==='build-world').claimedByMe,false);
+  const action=journal.list('isolated-task-report').find(event=>event.state==='succeeded');
+  assert.equal(action.tool,'town_report_task_work');assert.equal(action.target.taskId,'build-world');assert.equal(action.target.state,'uncertain');
+  assert.equal(f.world.db.prepare('SELECT count(*) AS n FROM civic_task_claims WHERE person=?').get(resident.id).n,0);
+});
+
 test('MCP setup rejects a mayor identity and insecure non-loopback origin',async()=>{
   await assert.rejects(createResidentMcp({baseUrl:'http://example.com',credentials:{id:'x',token:'synthetic'}}),/town_secure_origin_required/);
   await assert.rejects(createResidentMcp({baseUrl:'http://127.0.0.1:4317',credentials:{id:'mayor',token:'synthetic'},fetchImpl:async()=>Response.json({id:'mayor',role:'mayor'})}),/town_resident_identity_required/);

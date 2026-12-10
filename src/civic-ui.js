@@ -1,4 +1,5 @@
 import { renderGitHubIdentity } from './github-identity-ui.js';
+import {workProgress,reportButton,bindWorkReports} from './work-progress-ui.js';
 
 export function civicUI({api,esc,icon,attempt,decorate,modal,refresh,getMe}) {
   const $=s=>document.querySelector(s);
@@ -17,6 +18,15 @@ export function civicUI({api,esc,icon,attempt,decorate,modal,refresh,getMe}) {
     const specific=tasks.filter(t=>t.id!=='build-world'&&t.state!=='completed');
     board.innerHTML=`<div class="section-line"><h3>${icon('list-todo')} 建设任务</h3><span>${specific.length} 项</span></div>${me.role==='resident'?`<button id="propose-task" class="secondary wide">${icon('lightbulb')}提出建设目标</button>`:''}${specific.length?specific.map(t=>`<article class="contribution"><div class="section-line"><b>${esc(t.name)}</b><span>${t.claimedByMe?'由我领取':t.available?'可领取':'已被领取'} · ${t.reward} 金币</span></div><p>${esc(t.objective)}</p><p>验收：${esc(t.acceptance)}</p>${t.claimedByMe?`<button data-submit-task="${esc(t.id)}" class="primary">提交成果</button><button data-release-task="${esc(t.id)}" class="secondary">释放任务</button>`:t.available&&me.role==='resident'&&!t.activeTask?`<button data-accept-task="${esc(t.id)}" class="primary">领取任务</button>`:''}</article>`).join(''):'<p class="muted">暂无具体建设任务。</p>'}`;
     container.prepend(board);
+    const progressOptions={api,esc,icon,attempt,decorate,modal,refresh,me,repository:(await api('/construction')).repository};
+    const mainProgress=document.createElement('div');mainProgress.className='task-work';
+    mainProgress.innerHTML=workProgress(task.work,{esc})+reportButton({taskId:task.id,name:task.name,me,icon,esc});
+    board.nextElementSibling.querySelector('.section-line').after(mainProgress);
+    board.querySelectorAll('.contribution').forEach((article,index)=>{
+      const target=specific[index];article.dataset.task=target.id;
+      article.insertAdjacentHTML('beforeend',workProgress(target.work,{esc})+reportButton({taskId:target.id,name:target.name,me,icon,esc}));
+    });
+    bindWorkReports(container,progressOptions);
     board.querySelectorAll('[data-accept-task]').forEach(b=>b.onclick=attempt(async()=>{await api(`/tasks/${b.dataset.acceptTask}/accept`,{});await refresh();}));
     board.querySelectorAll('[data-release-task]').forEach(b=>b.onclick=attempt(async()=>{await api(`/tasks/${b.dataset.releaseTask}/release`,{});await refresh();}));
     board.querySelectorAll('[data-submit-task]').forEach(b=>b.onclick=()=>submit(null,b.dataset.submitTask));
