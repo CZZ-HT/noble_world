@@ -22,7 +22,7 @@ export function createGitHubCliFetch({repository,execFileImpl=execFile}={}){
         cursor=previous.endCursor;
       }
     }
-    const fields=kind==='issues'?'number title body state updatedAt url author{login} assignees(first:20){nodes{login}} labels(first:30){nodes{name}}':'number title state updatedAt url mergedAt isDraft headRefOid baseRefName author{login databaseId}';
+    const fields=kind==='issues'?'number title body state updatedAt url author{login} assignees(first:20){nodes{login}} labels(first:30){nodes{name}}':'number title state updatedAt url mergedAt isDraft headRefOid baseRefName author{login ... on User {databaseId}}';
     const query=`query($owner:String!,$name:String!${kind?',$cursor:String':''}){repository(owner:$owner,name:$name){nameWithOwner isPrivate${kind?` ${kind}(first:100,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${fields}} pageInfo{hasNextPage endCursor}}`:''}}}`;
     const args=['api','--hostname','github.com','graphql','-f',`query=${query}`,'-f',`owner=${owner}`,'-f',`name=${name}`];
     if(kind)args.push('-F',cursor===null?'cursor=null':`cursor=${cursor}`);

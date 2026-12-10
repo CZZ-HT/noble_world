@@ -37,7 +37,11 @@ test('CLI PR author maps immutable database ID and leaves missing or invalid IDs
     {number:21,title:'Invalid ID',state:'OPEN',updatedAt:'2026-12-10T00:00:00Z',url:'https://github.com/example/town/pull/21',mergedAt:null,isDraft:false,headRefOid:'c'.repeat(40),baseRefName:'main',author:{login:'account-with-invalid-id',databaseId:0}}
   ];
   const fetchImpl=createGitHubCliFetch({repository:'example/town',execFileImpl:(_file,args,_options,callback)=>{
-    if(args.find(value=>value.startsWith('query=')).includes(' pullRequests('))assert.match(args.find(value=>value.startsWith('query=')),/author\{login databaseId\}/);
+    const query=args.find(value=>value.startsWith('query='));
+    if(query.includes(' pullRequests(')){
+      assert.match(query,/author\{login \.\.\. on User \{databaseId\}\}/);
+      assert.doesNotMatch(query,/author\{login databaseId\}/);
+    }
     callback(null,httpResponse(reply(args,{pulls})));
   }});
   const response=await fetchImpl('https://api.github.com/repos/example/town/pulls?per_page=100&page=1');
