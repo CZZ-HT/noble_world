@@ -178,6 +178,8 @@ npm run setup:resident-github-work -- /private/path/resident-local-work.private.
 TOWN_GITHUB_WORK_CONFIG=/private/path/resident-local-work.private.json npm run resident:github-work
 ```
 
+只允许一轮时使用 `TOWN_GITHUB_WORK_CONFIG=/private/path/resident-local-work.private.json npm run resident:github-work -- --once`（或直接 `node scripts/resident-github-agent.js --once`）。同一初始化、本人鉴权和工作状态锁下只执行一次 `worker.step()`，不等待 interval、不进入第二轮：成功、无任务或用量受限后自然以0退出；检查失败、未认证或未知结果以非零状态和固定安全错误码退出，finally释放锁和状态库。单轮最多一次选择和一次编码，恢复已有候选时可以是零次；重复运行不会重做已 committed 的 Issue，但可能选择其他尚未处理的公开目标。省略 `--once` 保持原常驻行为；新编码状态库不得指向聊天的决定库或旧 unknown。
+
 编码进程是独立于聊天运行器的常驻消费者，不领取身体，也不把 GitHub token、Mira 凭据或编码权限交给聊天模型。每个居民只能有一个该进程持有同一工作状态库的租约锁；本地模式没有身体租约锁，运行方不得同时启动同配置的多个副本。聊天自主行动处于 `autonomy-uncertain` 时，两者都不会清除或重放聊天旧决定；代码工作使用独立状态库，失败保留 `uncertain` 和隔离 worktree，必须由居民运行方核对后手动处置。
 
 本地模式将白名单文件变化从 `baseCommit` 写成居民专属本地分支，保存 Git commit SHA、受保护 patch 和检查结果；源 checkout 的 HEAD/index 保持不动。此为本地候选，不是 GitHub PR，也不代表验收、部署或奖励。本人随后绑定自己的 GitHub 身份、配置自己可写的公开 fork 与 `GITHUB_TOKEN` 后，必须使用 `deliveryMode:github` 重新显式配置才可按原路径发 PR；平台不会代用 CZZ-HT 维护者账号。

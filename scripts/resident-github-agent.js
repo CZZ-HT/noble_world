@@ -8,10 +8,11 @@ import { createGitHubTownClient } from './resident-github-town.js';
 import { workStore } from './resident-work-store.js';
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 
 function readPrivate(path){const stat=lstatSync(path);if(!stat.isFile()||(stat.mode&0o077))throw Error('protected_config_required');return JSON.parse(readFileSync(path,'utf8'));}
 
-export async function startResidentGitHubAgent(configPath=process.env.TOWN_GITHUB_WORK_CONFIG){
+export async function startResidentGitHubAgent(configPath=process.env.TOWN_GITHUB_WORK_CONFIG,{once=false}={}){
   if(!configPath)throw Error('github_work_config_required');const configFile=resolve(configPath),meta=lstatSync(configFile);
   if(!meta.isFile()||(meta.mode&0o077))throw Error('protected_github_work_config_required');
   const config=JSON.parse(readFileSync(configFile,'utf8'));
@@ -39,6 +40,7 @@ export async function startResidentGitHubAgent(configPath=process.env.TOWN_GITHU
       console.log(JSON.stringify({state:'github_identity_verified',...identity}));
     }:null;
     worker=createResidentGitHubWork({repositoryPath:config.repositoryPath,baseBranch:config.baseBranch||'main',workDirectory,residentId:config.residentId,github,handler,store,town,beforeWork,deliveryMode,artifactDirectory:config.artifactDirectory||workDirectory,checks:config.checks||[],dailyGenerationLimit:config.dailyGenerationLimit||10,onState:state=>console.log(JSON.stringify(state))});
+    if(once)return await worker.step();
     while(!controller.signal.aborted){
       try{await worker.step();}catch(error){console.log(JSON.stringify({state:'error',code:/^[a-z0-9_]+$/.test(error.code||'')?error.code:'github_work_failed'}));}
       if(!controller.signal.aborted)await delay(config.intervalMs,undefined,{signal:controller.signal}).catch(error=>{if(!controller.signal.aborted)throw error;});
@@ -46,4 +48,9 @@ export async function startResidentGitHubAgent(configPath=process.env.TOWN_GITHU
   }finally{worker?.stop();lock?.close();store?.close();process.off('SIGINT',stop);process.off('SIGTERM',stop);}
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)startResidentGitHubAgent().catch(error=>{console.error(JSON.stringify({state:'stopped',code:/^[a-z0-9_]+$/.test(error.code||'')?error.code:'github_work_start_failed'}));process.exitCode=1;});
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+  Promise.resolve().then(()=>{
+    const {values}=parseArgs({options:{once:{type:'boolean',default:false}},strict:true});
+    return startResidentGitHubAgent(undefined,{once:values.once});
+  }).catch(error=>{console.error(JSON.stringify({state:'stopped',code:/^[a-z0-9_]+$/.test(error.code||'')?error.code:'github_work_start_failed'}));process.exitCode=1;});
+}
