@@ -72,6 +72,7 @@ export class GitHubConstruction {
     if(!validNumber(row.number)||!['open','closed'].includes(row.state)||typeof row.title!=='string'||!row.title.trim()||typeof row.head?.sha!=='string'||!/^[a-f0-9]{40}$/.test(row.head.sha)||typeof row.base?.ref!=='string')throw Error('github_invalid_pull_request');
     return {number:row.number,title:string(row.title,300),state:row.merged_at?'merged':row.state,
       url:`https://github.com/${this.repository}/pull/${row.number}`,author:string(row.user?.login,100),
+      authorId:validNumber(row.user?.id)?row.user.id:null,
       headSha:row.head.sha,baseBranch:string(row.base.ref,200),draft:row.draft===true,
       mergedAt:row.merged_at?string(row.merged_at,40):null,updatedAt:string(row.updated_at,40),
       checksStatus:'not_loaded',reviewStatus:'not_loaded',deploymentStatus:'not_tracked',rewardStatus:'not_linked'};

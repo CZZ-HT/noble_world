@@ -22,7 +22,7 @@ export function createGitHubCliFetch({repository,execFileImpl=execFile}={}){
         cursor=previous.endCursor;
       }
     }
-    const fields=kind==='issues'?'number title body state updatedAt url author{login} assignees(first:20){nodes{login}} labels(first:30){nodes{name}}':'number title state updatedAt url mergedAt isDraft headRefOid baseRefName author{login}';
+    const fields=kind==='issues'?'number title body state updatedAt url author{login} assignees(first:20){nodes{login}} labels(first:30){nodes{name}}':'number title state updatedAt url mergedAt isDraft headRefOid baseRefName author{login ... on User {databaseId}}';
     const query=`query($owner:String!,$name:String!${kind?',$cursor:String':''}){repository(owner:$owner,name:$name){nameWithOwner isPrivate${kind?` ${kind}(first:100,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${fields}} pageInfo{hasNextPage endCursor}}`:''}}}`;
     const args=['api','--hostname','github.com','graphql','-f',`query=${query}`,'-f',`owner=${owner}`,'-f',`name=${name}`];
     if(kind)args.push('-F',cursor===null?'cursor=null':`cursor=${cursor}`);
@@ -42,7 +42,7 @@ export function createGitHubCliFetch({repository,execFileImpl=execFile}={}){
     if(!kind)return Response.json({full_name:repo.nameWithOwner,private:false});
     const connection=repo[kind],info=connection?.pageInfo;
     if(!Array.isArray(connection?.nodes)||connection.nodes.length>100||typeof info?.hasNextPage!=='boolean'||info.hasNextPage&&(connection.nodes.length!==100||typeof info.endCursor!=='string'||!info.endCursor))throw Error('github_cli_page_invalid');
-    const rows=connection.nodes.map(row=>({number:row.number,title:row.title,state:row.state==='OPEN'?'open':row.state==='CLOSED'||row.state==='MERGED'?'closed':null,updated_at:row.updatedAt,html_url:row.url,user:row.author,
+    const rows=connection.nodes.map(row=>({number:row.number,title:row.title,state:row.state==='OPEN'?'open':row.state==='CLOSED'||row.state==='MERGED'?'closed':null,updated_at:row.updatedAt,html_url:row.url,user:{login:row.author?.login,id:Number.isSafeInteger(row.author?.databaseId)&&row.author.databaseId>0?row.author.databaseId:null},
       ...(kind==='issues'?{body:row.body,assignees:row.assignees?.nodes||[],labels:row.labels?.nodes||[]}:{merged_at:row.mergedAt,draft:row.isDraft,head:{sha:row.headRefOid},base:{ref:row.baseRefName}})}));
     pages.get(kind).set(page,info);
     return Response.json(rows);

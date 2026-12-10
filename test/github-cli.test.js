@@ -30,6 +30,29 @@ test('CLI sync uses fixed GraphQL read queries without exporting credentials',as
   assert.equal(calls.length,1);
 });
 
+test('CLI PR author maps immutable database ID and leaves missing or invalid IDs unavailable',async()=>{
+  const pulls=[
+    {number:19,title:'Clock',state:'OPEN',updatedAt:'2026-12-10T00:00:00Z',url:'https://github.com/example/town/pull/19',mergedAt:null,isDraft:false,headRefOid:'a'.repeat(40),baseRefName:'main',author:{login:'renamed-login',databaseId:731}},
+    {number:20,title:'No ID',state:'OPEN',updatedAt:'2026-12-10T00:00:00Z',url:'https://github.com/example/town/pull/20',mergedAt:null,isDraft:false,headRefOid:'b'.repeat(40),baseRefName:'main',author:{login:'account-without-id',databaseId:null}},
+    {number:21,title:'Invalid ID',state:'OPEN',updatedAt:'2026-12-10T00:00:00Z',url:'https://github.com/example/town/pull/21',mergedAt:null,isDraft:false,headRefOid:'c'.repeat(40),baseRefName:'main',author:{login:'account-with-invalid-id',databaseId:0}}
+  ];
+  const fetchImpl=createGitHubCliFetch({repository:'example/town',execFileImpl:(_file,args,_options,callback)=>{
+    const query=args.find(value=>value.startsWith('query='));
+    if(query.includes(' pullRequests(')){
+      assert.match(query,/author\{login \.\.\. on User \{databaseId\}\}/);
+      assert.doesNotMatch(query,/author\{login databaseId\}/);
+    }
+    callback(null,httpResponse(reply(args,{pulls})));
+  }});
+  const response=await fetchImpl('https://api.github.com/repos/example/town/pulls?per_page=100&page=1');
+  const rows=await response.json();
+  assert.deepEqual(rows.map(row=>row.user),[
+    {login:'renamed-login',id:731},
+    {login:'account-without-id',id:null},
+    {login:'account-with-invalid-id',id:null}
+  ]);
+});
+
 test('CLI failure, wrong repository and incomplete output preserve last complete town snapshot',async t=>{
   let failure=null;const calls=[];
   const fetchImpl=createGitHubCliFetch({repository:'example/town',execFileImpl:(_file,args,options,callback)=>{

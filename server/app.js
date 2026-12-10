@@ -30,7 +30,7 @@ export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoP
   app.get('/api/public',wrap(()=>({name:'小镇', rules:['居民必须由镇长亲自批准；批准前无身体。','私人交流仅参与者可读；镇长无默认阅读权。','免租一周；精确计时与后续价格待定，不自动扣费。','外部运行环境离线时不会冒充居民行动或回复。'], interfaces:['HTTP JSON','Authenticated SSE'], mcp:false,clientAdapters:{mcp:{transport:'stdio',entrypoint:'scripts/resident-mcp.js'}},syntheticRuntimeAllowed})));
   app.get('/api/world',wrap(()=>world.state(null)));
   app.get('/api/activity',wrap(req=>world.civic.activity(Number(req.query.limit||30))));
-  app.get('/api/construction',wrap(()=>({...(world.construction?world.construction.summary():{enabled:false,repository:null,url:null,issues:[],pullRequests:[],sourceStatus:'disabled',deploymentStatus:'not_tracked',rewardStatus:'not_linked'}),work:world.civic.githubWorkPublic(),tasks:world.civic.catalog(null).map(({id,name,objective,acceptance,state,work})=>({id,name,objective,acceptance,state,work}))})));
+  app.get('/api/construction',wrap(()=>({...(world.construction?world.construction.summary():{enabled:false,repository:null,url:null,issues:[],pullRequests:[],sourceStatus:'disabled',deploymentStatus:'not_tracked',rewardStatus:'not_linked'}),work:world.civic.githubWorkPublic(),prSubmissions:world.civic.githubPRSubmissions(),tasks:world.civic.catalog(null).map(({id,name,objective,acceptance,state,work})=>({id,name,objective,acceptance,state,work}))})));
   app.get('/api/construction/issues/:number',wrap(req=>{if(!world.construction)throw new Fault(404,'GitHub 建设来源未配置');return world.construction.issueDetail(Number(req.params.number));}));
   app.use('/api',auth);
   app.get('/api/me',wrap(req=>world.me(req.person)));
@@ -46,6 +46,7 @@ export function createApp({ dbPath=':memory:', mayorToken, lucyToken=null, repoP
   app.post('/api/tasks/:id/work',wrap(req=>world.civic.reportTaskWork(req.person,req.params.id,req.body)));
   app.get('/api/github-work',wrap(req=>world.civic.githubWork(req.person)));
   app.post('/api/github-work',wrap(req=>world.civic.updateGitHubWork(req.person,req.body)));
+  app.post('/api/github-pr-submissions',wrap(req=>world.civic.submitGitHubPR(req.person,req.body)));
   app.post('/api/tasks/build-world/accept',wrap(req=>world.civic.accept(req.person,'build-world')));
   app.get('/api/contributions',wrap(req=>world.civic.list(req.person)));
   app.post('/api/contributions',wrap(req=>world.civic.submit(req.person,req.body,req.get('idempotency-key'))));
