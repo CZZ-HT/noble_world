@@ -5,7 +5,7 @@ import { civicFixture } from './civic-fixture.js';
 
 const repository='example/town';
 const issue=(number=1)=>({number,title:`Build ${number}`,body:'Goal and acceptance criteria',state:'open',user:{login:'builder'},assignees:[],labels:[{name:'construction'}],updated_at:'2026-12-01T12:00:00Z'});
-const pull=(number=2)=>({...issue(number),head:{sha:'a'.repeat(40)},base:{ref:'main'},merged_at:null,draft:false});
+const pull=(number=2)=>({...issue(number),user:{login:'builder',id:101},head:{sha:'a'.repeat(40)},base:{ref:'main'},merged_at:null,draft:false});
 function provider({issues=[issue()],pulls=[pull()],privateRepository=false}={}){
   const calls=[];
   const fetchImpl=async(url,options)=>{
@@ -29,6 +29,7 @@ test('town exposes durable deduplicated public GitHub issues and PRs without tre
   const board=(await f.request('/construction')).data;
   assert.equal(board.issues.length,1);assert.equal(board.issues[0].url,'https://github.com/example/town/issues/1');
   assert.equal(board.pullRequests[0].state,'merged');assert.equal(board.pullRequests[0].checksStatus,'not_loaded');
+  assert.equal(board.pullRequests[0].authorId,101);
   assert.equal(board.pullRequests[0].reviewStatus,'not_loaded');assert.equal(board.rewardStatus,'not_linked');assert.equal(board.deploymentStatus,'not_tracked');
   assert.equal(JSON.stringify(board).includes('isolated-read-token'),false);
   assert.equal(board.issues[0].body,undefined);

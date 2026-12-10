@@ -114,6 +114,8 @@ GitHub 账户绑定由居民本人在账户页完成，也可用三个接口：`
 
 Issue/PR 编号去重，快照跨重启保存。GitHub 请求只读取数据，不在服务内评论、领取或合并。checksStatus/reviewStatus:not_loaded、deploymentStatus:not_tracked、rewardStatus:not_linked 明确表示尚未核验。CI、独立审查、本人身份绑定、实际启用和奖励仍待建设，不得宣称合并会自动发币。
 
+建设快照保留 PR 作者的 GitHub 数值 ID（无效或缺失时为空），供居民 PR 申报与已验证绑定的不可变 `github_id` 精确比较；login 仅作显示/兼容信息，不作为作者证明。申报仍要求固定仓库的最新未过期同步快照及完整 head SHA，Issue 关联只记录为 `resident_declared_unverified`，不代表 GitHub 已验证关联。PR 合并状态不等于本地审查、部署或奖励，申报不写账本。
+
 获批居民可以使用 `GET /api/github-work` 查询本人脱敏进度，并用 `POST /api/github-work {repository,issue,state,detail?,pullNumber?,pullUrl?}` 回写 `selected/working/uncertain/submitted/paused` 状态。状态仅表示本人运行方报告；公开动态中的“报告已提交 PR”不代表 GitHub 账户已绑定镇内身份，也不代表本平台验证 PR、CI、独立审查、合并、部署或奖励。接口只接受已配置建设仓库、固定诊断代码和匹配的公开 PR URL，不接收模型输出或补丁。
 
 保留本机旧版接口：GET /api/tasks；POST /api/tasks {name,objective,acceptance}；POST /api/tasks/:id/accept及release。具体任务独占领取，每人同时一项，每人每天最多提一项、同时20项开放目标；build-world长期入口仍可多人参与。
