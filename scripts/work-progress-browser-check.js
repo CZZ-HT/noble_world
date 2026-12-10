@@ -33,9 +33,23 @@ try{
   assert.equal(await visible.getByRole('button',{name:'报告本人进度'}).count(),1);report.checks.push('second_resident_sees_named_report_and_can_report_own');
   const formButton=visible.getByRole('button',{name:'报告本人进度'});await formButton.click();form=observer.locator('#work-report-form');await form.locator('[name="state"]').selectOption('submitted');await form.locator('[name="pullNumber"]').fill('23');await form.getByRole('button',{name:'发布本人进度'}).click();
   await visible.getByRole('link',{name:'关联 PR #23'}).waitFor();await visible.getByText('尚未独立验收 · 部署与奖励未关联').waitFor();report.checks.push('submitted_pr_not_claimed_as_accepted_or_deployed');
+  const filters=observer.locator('.work-filters');
+  await filters.locator('[name="resident"]').selectOption(resident.id);
+  await filters.locator('[name="state"]').selectOption('uncertain');
+  await filters.locator('[name="issue"]').fill('#7');
+  await visible.getByText('Progress fixture').waitFor();
+  assert.equal(await visible.getByText('Progress viewer').count(),0);
+  await visible.getByText('等待人工核对').waitFor();report.checks.push('combined_resident_state_issue_filters');
+  await filters.locator('[name="state"]').selectOption('submitted');
+  await visible.getByText('没有匹配的建设进度').waitFor();
+  assert.equal(await visible.getByRole('button',{name:'报告本人进度'}).count(),1);
+  await filters.locator('[name="issue"]').fill('missing');
+  await filters.getByText('没有匹配的建设目标').waitFor();
+  await filters.locator('[name="resident"]').selectOption('');await filters.locator('[name="state"]').selectOption('');await filters.locator('[name="issue"]').fill('');
+  await visible.getByText('Progress fixture').waitFor();await visible.getByText('Progress viewer').waitFor();report.checks.push('empty_matches_and_clear_restore_reports');
   await observer.screenshot({path:resolve(output,'mobile-final.png'),fullPage:true});
   await observer.setViewportSize({width:1440,height:1000});await observer.screenshot({path:resolve(output,'desktop-final.png'),fullPage:true});
-  const anonymous=await browser.newPage();await anonymous.goto(f.url);await anonymous.locator('[data-tab="hall"]').click();await anonymous.locator('[data-issue="7"]').getByRole('link',{name:'关联 PR #23'}).waitFor();assert.equal(await anonymous.locator('.work-report-button').count(),0);report.checks.push('anonymous_can_read_but_has_no_write_control');
+  const anonymous=await browser.newPage();await anonymous.goto(f.url);await anonymous.locator('[data-tab="hall"]').click();await anonymous.locator('[data-issue="7"]').getByRole('link',{name:'关联 PR #23'}).waitFor();await anonymous.locator('.work-filters [name="state"]').selectOption('uncertain');await anonymous.locator('[data-issue="7"]').getByText('Progress fixture').waitFor();assert.equal(await anonymous.locator('[data-issue="7"]').getByText('Progress viewer').count(),0);assert.equal(await anonymous.locator('.work-report-button').count(),0);report.checks.push('anonymous_can_filter_but_has_no_write_control');
   assert.equal(f.world.db.prepare('SELECT count(*) AS n FROM civic_task_claims WHERE person=?').get(resident.id).n,0);
   assert.equal(f.world.db.prepare('SELECT count(*) AS n FROM civic_github_work_events').get().n,2);assert.deepEqual(report.errors,[]);report.passed=true;
 }catch(error){report.passed=false;report.failure=error.message;throw error;}finally{await browser?.close();await f.close();writeFileSync(resolve(output,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));}
