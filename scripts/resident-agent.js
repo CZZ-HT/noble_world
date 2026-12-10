@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { connectMessages } from '../src/message-stream.js';
+import { secureTownOrigin } from '../src/secure-town-origin.js';
 import { waitForAdmission } from './resident-admission.js';
 
 const failure=(code,fatal=false)=>Object.assign(new Error(code),{code,fatal});
@@ -15,8 +16,7 @@ export function startResidentAgent({baseUrl,credentials,cursorStore,decisions,ha
   if(!Number.isFinite(contactIntervalMs)||contactIntervalMs<1)throw failure('invalid_contact_interval',true);
   if(!Number.isSafeInteger(handlerCancellationGraceMs)||handlerCancellationGraceMs<1||handlerCancellationGraceMs>5000)throw failure('invalid_cancellation_grace',true);
   if(!Number.isSafeInteger(autonomyIntervalMs)||autonomyIntervalMs<1000||autonomyIntervalMs>86400000)throw failure('invalid_autonomy_interval',true);
-  const base=new URL(baseUrl),{id,token}=credentials;
-  if(base.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(base.hostname)||base.username||base.password)throw failure('loopback_required',true);
+  const base=secureTownOrigin(baseUrl),{id,token}=credentials;
   const controller=new AbortController(),clientId=`resident-${randomUUID()}`;
   let connector,body=null,stopped=false,busy=false,readyUntil=0,streamOpen=false,tickTimer,tickRunning=Promise.resolve(),terminalError=null,leaving=null;
   let contactTimer,contactRunning=Promise.resolve(),autonomyRunning=false;

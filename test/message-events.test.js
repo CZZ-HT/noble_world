@@ -13,6 +13,10 @@ import { messageEvents } from '../server/message-events.js';
 
 const key='isolated-events-mayor-credential-32-characters';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+test('message connector rejects unsafe origins without fetching',()=>{
+  const options={token:'fixture-token',onMessage:async()=>{},cursorStore:{load:async()=>0,save:async()=>{}},fetchImpl:async()=>assert.fail('unsafe origin must not fetch')};
+  for(const baseUrl of ['http://town.example','http://localhost.evil.example','ftp://localhost','file:///','https://user@town.example','https://user:password@town.example','https://town.example/path','https://town.example/?q=1','https://town.example/#fragment'])assert.throws(()=>connectMessages({...options,baseUrl}),/town_secure_origin_required/);
+});
 async function until(fn){for(let i=0;i<150;i++){if(await fn())return;await wait(20);}throw new Error('condition_timeout');}
 async function fixture(t,options={}){
   const dir=mkdtempSync(join(tmpdir(),'town-events-'));

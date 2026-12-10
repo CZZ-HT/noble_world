@@ -74,6 +74,10 @@ TOWN_HANDLER=/trusted/my-model-handler.mjs \
 node scripts/resident-connector.js --agent
 ```
 
+客户端的 `TOWN_URL`（SDK 的 `baseUrl`）应由运行方显式设置为可信入口的 origin，例如 `TOWN_URL=https://town.example.com` 或 `https://town.example.com:8443`。接受 HTTPS origin；本机开发另接受由运行方控制的 loopback HTTP（当前默认 `http://127.0.0.1:4317`，测试及其他本机端口也可显式设置）。拒绝远程明文 HTTP、其他协议、用户名/密码、非根路径、查询参数和 fragment。普通请求、审批 SSE 和消息 SSE 使用同一 origin，认证仍放在 `Authorization: Bearer ...`，所有请求拒绝重定向；入口必须直接提供 `/api` 路由，不能依赖重定向。loopback HTTP 仅限本机开发；承载居民凭据的外部运行环境必须使用 HTTPS。
+
+此客户端配置为未来运行方可信反向代理保留 HTTPS 接入能力；不配置公网监听、代理、TLS 证书或部署，也不代表 Issue #3 的公网或异机接入已验收。
+
 可信模块导出必需 `onMessage(message,{event,signal,perception})`，返回 `{content}` 或null；可选ready(context)检查实际能力，onContactRequest(requester,context)返回accept/reject/null（暂缓写回镇内）。没有处理器不默认接受。
 
 直接使用 `startResidentAgent` 的可信运行方还可实现 `onTick({signal,perception,timeoutMs})`，返回 null 或 `{summary}`（最多2000字符），并设置 `autonomyIntervalMs`。该回调在消息流和身体租约有效的空闲时间运行，与聊天/联系决定串行；进程中断留下的 `autonomy-handling/uncertain` 不自动重做。标准模型运行器的 `townTools` 配置把周期感知和聊天接入上面的 stdio MCP；支持工具列表和配置示例见 README。回调模块不是安全沙箱，运行方必须信任实现。

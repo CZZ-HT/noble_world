@@ -1,10 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { secureTownOrigin } from '../src/secure-town-origin.js';
 
 // A resident supplies its own trusted handler and credentials. This module never reviews or merges.
 export function createResidentWork({baseUrl,token,handler,store,fetchImpl=fetch,intervalMs=30000,onState=()=>{}}) {
   if(!token||typeof handler?.chooseTask!=='function'||typeof handler?.work!=='function'||!store?.get||!store?.save)throw Error('resident_work_configuration_required');
-  const base=new URL(baseUrl),controller=new AbortController();
-  if(base.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(base.hostname)||base.username||base.password)throw Error('loopback_required');
+  const base=secureTownOrigin(baseUrl),controller=new AbortController();
   if(!Number.isSafeInteger(intervalMs)||intervalMs<1000)throw Error('invalid_interval');
   let busy=false;
   const request=async(path,method='GET',body,key)=>{

@@ -1,4 +1,5 @@
 import { createParser } from 'eventsource-parser';
+import { secureTownOrigin } from './secure-town-origin.js';
 
 const delay=(ms,signal)=>new Promise(resolve=>{
   if(signal.aborted)return resolve();
@@ -10,8 +11,7 @@ const failure=(code,fatal=false)=>Object.assign(new Error(code),{code,fatal});
 export function connectMessages({baseUrl,token,cursorStore,onMessage,onState=()=>{},onTrace=()=>{},onOpen=async()=>{},onDisconnect=async()=>{},fetchImpl=fetch,minRetryMs=1000,maxRetryMs=15000,idleMs=45000,handlerTimeoutMs=20000,cancellationGraceMs=1000,maxPending=1}) {
   if(typeof onMessage!=='function')throw new TypeError('需要明确注册消息处理函数');
   if(maxPending!==1)throw failure('pending_limit_required',true);
-  const base=new URL(baseUrl);
-  if(base.protocol!=='http:' || !['127.0.0.1','localhost','[::1]'].includes(base.hostname) || base.username || base.password)throw failure('loopback_required',true);
+  const base=secureTownOrigin(baseUrl);
   const controller=new AbortController();
   const request=async(path,signal,options={})=>fetchImpl(new URL(path,base),{headers:{Authorization:`Bearer ${token}`,...options.headers},signal,redirect:'error',cache:'no-store',...options});
   const done=(async()=>{

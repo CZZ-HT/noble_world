@@ -6,6 +6,7 @@ import { connectMessages } from '../src/message-stream.js';
 import { startResidentAgent } from './resident-agent.js';
 import { createModuleHandler } from './resident-handler.js';
 import { decisionStore,residentLock } from './resident-agent-store.js';
+import { secureTownOrigin } from '../src/secure-town-origin.js';
 
 export function fileCursor(path,identity) {
   path=resolve(path);mkdirSync(dirname(path),{recursive:true,mode:0o700});
@@ -34,8 +35,7 @@ async function main(){
   const meta=lstatSync(TOWN_CREDENTIAL_FILE);
   if(!meta.isFile()||(meta.mode&0o077))throw new Error('protected_credential_required');
   const {token,id}=JSON.parse(readFileSync(TOWN_CREDENTIAL_FILE,'utf8'));
-  const base=new URL(process.env.TOWN_URL||'http://127.0.0.1:4317');
-  if(base.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(base.hostname)||base.username||base.password)throw new Error('loopback_required');
+  const base=secureTownOrigin(process.env.TOWN_URL||'http://127.0.0.1:4317');
   const response=await fetch(new URL('/api/me',base),{headers:{Authorization:`Bearer ${token}`},redirect:'error',signal:AbortSignal.timeout(10000)});
   if(!response.ok)throw new Error('identity_rejected');
   const me=await response.json();if(me.id!==id)throw new Error('identity_rejected');

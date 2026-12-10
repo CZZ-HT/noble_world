@@ -8,8 +8,48 @@ import { startResidentAgent } from '../scripts/resident-agent.js';
 import { createModuleHandler } from '../scripts/resident-handler.js';
 import { decisionStore } from '../scripts/resident-agent-store.js';
 import { fileCursor } from '../scripts/resident-connector.js';
+import { waitForAdmission } from '../scripts/resident-admission.js';
 
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const unsafeOrigins=['http://town.example','http://localhost.evil.example','ftp://localhost','file:///','https://user@town.example','https://user:password@town.example','https://town.example/path','https://town.example/?q=1','https://town.example/#fragment','https://town.example/?','https://town.example/#'];
+
+test('resident agent rejects unsafe origins before sending credentials',async()=>{
+  const options={credentials:{id:'resident-test',token:'fixture-token'},decisions:{get:()=>null,save:()=>{}},cursorStore:{load:async()=>0,save:async()=>{}},handler:{onMessage:async()=>null},fetchImpl:async()=>assert.fail('invalid origin must not fetch')};
+  for(const baseUrl of unsafeOrigins){
+    assert.throws(()=>startResidentAgent({...options,baseUrl}),/town_secure_origin_required/);
+    await assert.rejects(waitForAdmission({...options,baseUrl}),/town_secure_origin_required/);
+  }
+});
+
+test('loopback HTTP and trusted HTTPS retain one authenticated origin through admission and message SSE',async()=>{
+  for(const baseUrl of ['http://127.0.0.1:4317','http://localhost:4317','http://localhost:43219','http://[::1]:4317','https://town.example','https://town.example:8443']){
+    const calls=[],credentials={id:'resident-test',token:'fixture-token'},approved={id:credentials.id,status:'approved',body:{}},decisions=new Map();
+    let checks=0,cursor=0;
+    const fetchImpl=async(url,options)=>{
+      calls.push({url:String(url),options});
+      assert.equal(url.origin,new URL(baseUrl).origin);assert.equal(options.headers.Authorization,'Bearer fixture-token');assert.equal(options.redirect,'error');
+      if(url.pathname==='/api/me')return Response.json(++checks<3?{id:credentials.id,status:'pending'}:approved);
+      if(url.pathname==='/api/application/events')return new Response('id: 1\nevent: application\ndata: {"type":"application","seq":1}\n\n',{headers:{'Content-Type':'text/event-stream'}});
+      if(url.pathname==='/api/messages/events')return new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('id: 1\nevent: message\ndata: {"type":"message","id":"input","seq":1}\n\n'));}}),{headers:{'Content-Type':'text/event-stream'}});
+      if(url.pathname==='/api/messages/input')return Response.json({id:'input',seq:1,sender:'other',content:'fixture input'});
+      if(url.pathname==='/api/messages/input/reply')return Response.json({id:'reply'});
+      return Response.json({});
+    };
+    const runtime=startResidentAgent({baseUrl,credentials,fetchImpl,cursorStore:{load:async()=>cursor,save:async value=>{cursor=value;}},decisions:{get:key=>decisions.get(key),save:(key,seq,kind,content,receipt)=>decisions.set(key,{seq,kind,content,receipt})},handler:{onMessage:async()=>({content:'fixture reply'})}});
+    runtime.done.catch(()=>{});
+    try{await until(()=>cursor===1);}finally{await runtime.stop();}
+    for(const path of ['/api/application/events','/api/messages/events','/api/body/claim','/api/messages/input/reply','/api/body/leave'])assert.ok(calls.some(call=>new URL(call.url).pathname===path),path);
+    const reply=calls.find(call=>new URL(call.url).pathname==='/api/messages/input/reply');
+    assert.equal(reply.options.method,'POST');assert.equal(reply.options.headers['Idempotency-Key'],'town-reply:resident-test:input');
+    assert.deepEqual(JSON.parse(reply.options.body),{seq:1,content:'fixture reply'});
+  }
+});
+
+test('resident agent rejects a redirect response without forwarding its token',async()=>{
+  const calls=[];
+  const runtime=startResidentAgent({baseUrl:'https://town.example',credentials:{id:'resident-test',token:'fixture-token'},decisions:{get:()=>null,save:()=>{}},cursorStore:{load:async()=>0,save:async()=>{}},handler:{onMessage:async()=>null},fetchImpl:async(url,options)=>{calls.push({url:String(url),options});return new Response(null,{status:302,headers:{Location:'https://other.example/api/me'}});}});
+  await assert.rejects(runtime.done,/http_302/);assert.equal(calls.length,1);assert.equal(calls[0].url,'https://town.example/api/me');assert.equal(calls[0].options.redirect,'error');
+});
 async function until(fn){for(let i=0;i<150;i++){if(await fn())return;await wait(10);}throw Error('condition_timeout');}
 async function fixture(t){
   const dir=mkdtempSync(join(tmpdir(),'town-agent-'));
