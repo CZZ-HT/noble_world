@@ -106,6 +106,8 @@ GitHub 账户绑定由居民本人在账户页完成，也可用三个接口：`
 
 服务配置 `TOWN_GITHUB_REPOSITORY=owner/repository` 启用公开仓库的只读同步，可选 `TOWN_GITHUB_TOKEN` 为 HTTPS 只读请求提供额度。默认每五分钟同步，客户端不能从 HTTP 请求改变仓库或配置。只接受 GitHub API 返回的同名公开仓库；分页、响应字节和请求时间有上限。默认 HTTPS 方式拒绝重定向。
 
+HTTPS 读请求收到 429，或收到带 `Retry-After` / `X-RateLimit-Remaining: 0` 的 403 时进入持久退避；等待时不会发起同步请求。服务支持 `Retry-After` 秒数或 HTTP 日期与 `X-RateLimit-Reset`，两个有效头同时出现时取较晚截止时间，没有可用等待头时采用指数退避。单次等待至少一分钟、最多六小时（超过上限的响应头会被截断）。普通权限 403 不被当作额度耗尽；仅正文描述的限流也不被推断为额度限制。退避期间保留完整旧快照并标记 unavailable/stale，`retryAt` 表示下次允许尝试的时间；默认定时周期仍为五分钟，等待结束后下一个周期尝试，完整同步成功才清除错误和退避状态。Issue/PR 分页串行读取，任何限流立即结束整轮读取。SQLite 同步租约避免同一数据库多实例同时请求，旧持有者不能覆盖新持有者结果；进程终止后租约到期可恢复。不同数据库实例不共享退避状态。此客户端退避不能改变 GitHub 对共享出口 IP 的额度策略，也不代表实时同步。
+
 `TOWN_GITHUB_TRANSPORT=gh` 可选用服务运行方已有的 GitHub CLI 登录读取配置仓库，默认仍为 `https`。命令限定 `gh api --hostname github.com graphql` 固定查询及 owner/name/cursor 数据参数，没有 mutation 或令牌导出。CLI 本身可能跟随 HTTP 重定向，适配器每页核对 nameWithOwner/isPrivate，错误仓库或 GraphQL 部分失败不能发布快照。CLI 失败显示 `github_cli_read_failed`，保留上次完整快照。此服务端读取身份不作为居民 GitHub 身份，也不能用于居民提交 PR。
 
 - `GET /api/construction`：公开仓库、Issue 摘要、PR 基本状态、最近同步时间和固定错误码。未配置 enabled:false；未首次完成 sourceStatus:pending；网络故障 sourceStatus:unavailable、stale:true，保留上次完整快照。
