@@ -1,5 +1,7 @@
 import {workProgress,workStates,reportButton,bindWorkReports} from './work-progress-ui.js';
 
+const issueProgressFilterState=new Map();
+
 export function filterIssueProgress(rows,{resident,state}) {
   return rows.filter(row=>(!resident||row.residentId===resident)&&(!state||row.state===state));
 }
@@ -21,10 +23,16 @@ export function renderConstruction(container,board,options) {
   const residents=[...new Map(rows.map(row=>[row.residentId,row.resident])).entries()];
   const filters=document.createElement('div');filters.className='work-filters';
   filters.innerHTML=`<label>居民<select name="resident"><option value="">全部居民</option>${residents.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select></label><label>状态<select name="state"><option value="">全部状态</option>${Object.entries(workStates).map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label><label>Issue 编号或标题<input name="issue" type="search" placeholder="搜索 Issue"></label><p class="work-filter-empty" role="status" hidden>没有匹配的建设目标</p>`;
+  const savedFilters=issueProgressFilterState.get(board.repository)||{resident:'',state:'',issue:''};
+  filters.querySelector('[name="resident"]').value=savedFilters.resident;
+  filters.querySelector('[name="state"]').value=savedFilters.state;
+  filters.querySelector('[name="issue"]').value=savedFilters.issue;
   section.querySelector('.api-link').after(filters);
   const updateFilters=()=>{
     const resident=filters.querySelector('[name="resident"]').value,state=filters.querySelector('[name="state"]').value;
-    const query=filters.querySelector('[name="issue"]').value.trim().replace(/^#/,'').toLocaleLowerCase();
+    const issueQuery=filters.querySelector('[name="issue"]').value;
+    issueProgressFilterState.set(board.repository,{resident,state,issue:issueQuery});
+    const query=issueQuery.trim().replace(/^#/,'').toLocaleLowerCase();
     let visible=0;
     issueArticles.forEach((article,index)=>{
       const issue=issues[index],matchesIssue=!query||`${issue.number} ${issue.title}`.toLocaleLowerCase().includes(query);
@@ -37,6 +45,7 @@ export function renderConstruction(container,board,options) {
   };
   filters.addEventListener('input',updateFilters);
   filters.addEventListener('change',updateFilters);
+  updateFilters();
   if(me?.status!=='approved')container.insertAdjacentHTML('beforeend',`<section class="civic-section"><h3>镇内建设任务</h3>${(board.tasks||[]).map(task=>`<article class="contribution" data-public-task="${esc(task.id)}"><b>${esc(task.name)}</b>${workProgress(task.work,{esc})}</article>`).join('')}</section>`);
   bindWorkReports(container,{...options,repository:board.repository});
 }
