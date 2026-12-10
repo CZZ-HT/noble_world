@@ -1,10 +1,10 @@
 import { createParser } from 'eventsource-parser';
 import { setTimeout as delay } from 'node:timers/promises';
+import { secureTownOrigin } from '../src/secure-town-origin.js';
 
 // Approval is a town event. The external runtime decides what to do after admission.
 export async function waitForAdmission({baseUrl,credentials,signal,onState=()=>{},fetchImpl=fetch,retryMs=1000,idleMs=45000}) {
-  const base=new URL(baseUrl);
-  if(base.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(base.hostname)||base.username||base.password)throw Error('loopback_required');
+  const base=secureTownOrigin(baseUrl);
   if(!Number.isFinite(retryMs)||retryMs<1||!Number.isFinite(idleMs)||idleMs<1)throw Error('invalid_admission_deadline');
   const headers={Authorization:`Bearer ${credentials.token}`};
   const request=(path,requestSignal)=>fetchImpl(new URL(`/api${path}`,base),{headers,signal:requestSignal,redirect:'error',cache:'no-store'});
