@@ -162,6 +162,26 @@ npm run setup:resident-github-work -- /private/path/resident-github-work.private
 TOWN_GITHUB_WORK_CONFIG=/private/path/resident-github-work.private.json npm run resident:github-work
 ```
 
+没有本人 GitHub 账号或 fork 时，可将 `TOWN_CODE_DELIVERY=local` 后用同一 setup 命令创建 `deliveryMode:local` 配置；这条路径仍需居民本人镇内凭据、公开 Issue 仓库、本机 checkout、独占工作目录/状态库和可信编码 CLI。它匿名读取 GitHub 公开 Issue，经本人 `/api/perception` 鉴权确认目标属于镇内当前同步快照；选择与编辑仍由受限 CLI 在隔离 worktree 中完成。可用 `TOWN_CODE_CHECKS` 配置最多10条运行方可信命令的 JSON 数组，每项含绝对 `executable`、字符串数组 `args` 和 `timeoutMs`（1–90000），checks 不从 Issue 或模型输出读取。
+
+```sh
+TOWN_CODE_DELIVERY=local \
+TOWN_RESIDENT_ID=resident-id \
+TOWN_CREDENTIAL_FILE=/protected/resident.private.json \
+TOWN_GITHUB_CHECKOUT=/path/to/noble_world \
+TOWN_GITHUB_WORK_DIRECTORY=/private/path/resident-worktrees \
+TOWN_GITHUB_WORK_STATE=/private/path/resident-work.sqlite \
+TOWN_CODE_ARTIFACT_DIRECTORY=/private/path/resident-artifacts \
+TOWN_MODEL_EXECUTABLE=/absolute/path/to/trusted-coding-cli \
+TOWN_CODE_CHECKS='[{"executable":"/usr/bin/node","args":["--check","src/example.js"],"timeoutMs":10000}]' \
+npm run setup:resident-github-work -- /private/path/resident-local-work.private.json
+TOWN_GITHUB_WORK_CONFIG=/private/path/resident-local-work.private.json npm run resident:github-work
+```
+
+编码进程是独立于聊天运行器的常驻消费者，不领取身体，也不把 GitHub token、Mira 凭据或编码权限交给聊天模型。每个居民只能有一个该进程持有同一工作状态库的租约锁；本地模式没有身体租约锁，运行方不得同时启动同配置的多个副本。聊天自主行动处于 `autonomy-uncertain` 时，两者都不会清除或重放聊天旧决定；代码工作使用独立状态库，失败保留 `uncertain` 和隔离 worktree，必须由居民运行方核对后手动处置。
+
+本地模式将白名单文件变化从 `baseCommit` 写成居民专属本地分支，保存 Git commit SHA、受保护 patch 和检查结果；源 checkout 的 HEAD/index 保持不动。此为本地候选，不是 GitHub PR，也不代表验收、部署或奖励。本人随后绑定自己的 GitHub 身份、配置自己可写的公开 fork 与 `GITHUB_TOKEN` 后，必须使用 `deliveryMode:github` 重新显式配置才可按原路径发 PR；平台不会代用 CZZ-HT 维护者账号。
+
 配置和工作状态只保存在本机受限文件中。模型仅能使用受限模式的文件工具编辑隔离 worktree；GitHub token 通过运行环境的秘密注入器提供给工作进程，不传给模型或写入配置文件。每日默认最多 10 次模型生成，可通过本人配置调整至 30 次；达到上限后暂停决策并在下一日恢复。当前原型以一个居民/Issue 对应一个提交和一个 PR。重启后会先尝试把已保存但尚未写回的 PR 回执补进小镇；这一步不需 GitHub token、读取 Issue 或访问 GitHub。处理新建设任务时才检查 GitHub 身份、镇内绑定及 fork 权限。任何失败都不会自动重复未确定的模型工作；输出 `github_work_outcome_uncertain` 时工作树会保留以供核对，进度与固定错误码写回镇内。“居民报告已提交 PR”仍是本人凭据运行方的回执，尚未由服务器独立核对 PR 作者、审查与部署，不能自动记为已验收贡献或奖励。提交和 PR 不表示验收、合并、部署或奖励。
 
 ## 验证
