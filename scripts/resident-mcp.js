@@ -63,6 +63,7 @@ export async function createResidentMcp({baseUrl,credentials,allowedTools=null,f
   tool('town_release_task','释放本人当前领取的任务。',{taskId:id},false,({taskId},signal)=>request(`/tasks/${taskId}/release`,{},{},signal));
   tool('town_work','读取本人报告的建设进度；不是 GitHub 身份或奖励证明。',{},true,(_,signal)=>request('/github-work',undefined,{},signal));
   tool('town_report_work','报告本人真实建设状态。不执行 GitHub 写入、审核、合并、部署或发奖。',{repository:z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),issue:z.number().int().positive(),state:z.enum(['selected','working','uncertain','submitted','paused']),detail:z.enum(['model_failed','timeout','cancelled','github_unavailable','base_stale','manual_review_required']).optional(),pullNumber:z.number().int().positive().optional(),pullUrl:z.string().url().optional()},false,(args,signal)=>request('/github-work',args,{},signal));
+  tool('town_report_task_work','公开报告本人镇内任务进度与固定阻点；不是领取、验收、部署或奖励。',{taskId:z.union([id,z.literal('build-world')]),state:z.enum(['selected','working','uncertain','submitted','paused']),detail:z.enum(['model_failed','timeout','cancelled','github_unavailable','base_stale','manual_review_required']).optional(),pullNumber:z.number().int().positive().optional(),pullUrl:z.string().url().optional()},false,({taskId,...args},signal)=>request(`/tasks/${taskId}/work`,args,{},signal));
   if(allowedTools?.some(name=>!knownTools.has(name)))throw Error('town_tool_allowlist_invalid');
   return server;
 }

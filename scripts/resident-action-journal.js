@@ -4,7 +4,7 @@ import {lstatSync,openSync,closeSync} from 'node:fs';
 import {isAbsolute,dirname} from 'node:path';
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-const tools=new Set(['town_github_identity_challenge','town_github_identity_verify','town_reply','town_contact','town_send_remote','town_profile','town_propose_task','town_claim_task','town_release_task','town_report_work']);
+const tools=new Set(['town_github_identity_challenge','town_github_identity_verify','town_reply','town_contact','town_send_remote','town_profile','town_propose_task','town_claim_task','town_release_task','town_report_work','town_report_task_work']);
 const actionEnums={town_contact:new Set(['request','accept','reject','defer']),town_report_work:new Set(['selected','working','uncertain','submitted','paused'])};
 const repositoryName=value=>typeof value==='string'&&/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)?value:null;
 function receiptMetadata(value){
