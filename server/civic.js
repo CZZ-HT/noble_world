@@ -150,7 +150,8 @@ export class Civic {
     const pull=snapshot.pullRequests.find(row=>row.number===pullNumber);ensure(pull,409,'PR 不在固定仓库的当前同步快照中');
     const identity=this.db.prepare('SELECT login,github_id FROM github_resident_identity WHERE person=?').get(p.id);
     ensure(identity,409,'请先验证并绑定本人 GitHub 身份');
-    ensure(typeof pull.author==='string'&&pull.author.toLowerCase()===identity.login.toLowerCase(),403,'PR 作者与本人已验证的 GitHub 身份不匹配');
+    ensure(Number.isSafeInteger(identity.github_id)&&identity.github_id>0&&Number.isSafeInteger(pull.authorId)&&pull.authorId>0,409,'绑定身份或同步 PR 缺少有效 GitHub 数值 ID');
+    ensure(pull.authorId===identity.github_id,403,'PR 作者数字 ID 与本人已验证的 GitHub 身份不匹配');
     ensure(/^[a-f0-9]{40}$/.test(pull.headSha||''),409,'同步 PR 缺少可核验的精确 head SHA');
     ensure(['open','closed','merged'].includes(pull.state),409,'同步 PR 状态无效');
     return this.world.transaction(()=>{
