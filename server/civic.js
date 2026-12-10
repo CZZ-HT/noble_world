@@ -85,6 +85,7 @@ export class Civic {
       CREATE TABLE IF NOT EXISTS civic_mayor_confirmations(version INTEGER PRIMARY KEY REFERENCES civic_versions(id), actor TEXT NOT NULL, report_hash TEXT NOT NULL, report_summary TEXT NOT NULL, report_reviewer TEXT NOT NULL, target_head TEXT NOT NULL, created TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS civic_ledger(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK(kind IN ('fund','reward')), actor TEXT NOT NULL, recipient TEXT, amount INTEGER NOT NULL CHECK(amount>0), contribution TEXT UNIQUE REFERENCES civic_completions(contribution), reference TEXT NOT NULL UNIQUE, note TEXT NOT NULL, created TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS civic_github_work(person TEXT NOT NULL REFERENCES people(id), repository TEXT NOT NULL, issue INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT, pull_number INTEGER, pull_url TEXT, updated TEXT NOT NULL, PRIMARY KEY(person,repository,issue));
+      CREATE TABLE IF NOT EXISTS civic_github_pr_submissions(repository TEXT NOT NULL, pull_number INTEGER NOT NULL, person TEXT NOT NULL REFERENCES people(id), issue INTEGER NOT NULL, github_login TEXT NOT NULL, github_id INTEGER NOT NULL, head_sha TEXT NOT NULL, pull_state TEXT NOT NULL CHECK(pull_state IN ('open','closed','merged')), issue_link_status TEXT NOT NULL CHECK(issue_link_status='resident_declared_unverified'), reported_at TEXT NOT NULL, PRIMARY KEY(repository,pull_number));
       CREATE TABLE IF NOT EXISTS civic_task_work_events(id TEXT PRIMARY KEY,task TEXT NOT NULL REFERENCES civic_tasks(id),person TEXT NOT NULL REFERENCES people(id),state TEXT NOT NULL,detail TEXT,pull_number INTEGER,pull_url TEXT,created TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS civic_task_work_events_latest ON civic_task_work_events(task,created DESC,id DESC);
       CREATE TRIGGER IF NOT EXISTS civic_task_work_no_update BEFORE UPDATE ON civic_task_work_events BEGIN SELECT RAISE(ABORT,'append-only task progress'); END;
@@ -137,6 +138,29 @@ export class Civic {
   }
   githubWork(p){this.resident(p);return this.db.prepare(`SELECT e.repository,e.issue,e.state,e.detail,e.pull_number,e.pull_url,e.created updated FROM civic_github_work_events e JOIN (SELECT max(rowid) seq FROM civic_github_work_events WHERE person=? GROUP BY repository,issue) latest ON latest.seq=e.rowid ORDER BY e.rowid DESC LIMIT 100`).all(p.id);}
   githubWorkPublic(){return this.db.prepare(`SELECT e.repository,e.issue,e.state,e.detail,e.pull_number,e.pull_url,e.created updated,p.id residentId,p.name resident FROM civic_github_work_events e JOIN people p ON p.id=e.person JOIN (SELECT max(rowid) seq FROM civic_github_work_events GROUP BY person,repository,issue) latest ON latest.seq=e.rowid WHERE p.status='approved' AND e.repository=? ORDER BY e.rowid DESC`).all(this.world.construction?.repository||'');}
+  githubPRSubmissions(){return this.db.prepare(`SELECT s.repository,s.issue,s.pull_number,s.github_login,s.head_sha,s.pull_state,s.issue_link_status,s.reported_at,p.id residentId,p.name resident,'not_loaded' checks_status,'not_loaded' review_status,'not_verified' deployment_status,'not_verified' reward_status FROM civic_github_pr_submissions s JOIN people p ON p.id=s.person WHERE s.repository=? AND p.status='approved' ORDER BY s.reported_at DESC`).all(this.world.construction?.repository||'');}
+  submitGitHubPR(p,data){
+    this.resident(p);
+    ensure(data&&Object.keys(data).every(key=>['issue','pullNumber'].includes(key)),400,'只接受同步 Issue 编号和 PR 编号');
+    const construction=this.world.construction;ensure(construction,409,'GitHub 建设来源未配置');
+    const snapshot=construction.snapshot();ensure(snapshot.sourceStatus==='synced'&&!snapshot.stale,409,'GitHub 同步快照不可用或已过期');
+    const issue=Number(data.issue),pullNumber=Number(data.pullNumber);
+    ensure(Number.isSafeInteger(issue)&&issue>0&&Number.isSafeInteger(pullNumber)&&pullNumber>0,400,'Issue 或 PR 编号无效');
+    ensure(snapshot.issues.some(row=>row.number===issue),409,'目标 Issue 不在固定仓库的当前同步快照中');
+    const pull=snapshot.pullRequests.find(row=>row.number===pullNumber);ensure(pull,409,'PR 不在固定仓库的当前同步快照中');
+    const identity=this.db.prepare('SELECT login,github_id FROM github_resident_identity WHERE person=?').get(p.id);
+    ensure(identity,409,'请先验证并绑定本人 GitHub 身份');
+    ensure(typeof pull.author==='string'&&pull.author.toLowerCase()===identity.login.toLowerCase(),403,'PR 作者与本人已验证的 GitHub 身份不匹配');
+    ensure(/^[a-f0-9]{40}$/.test(pull.headSha||''),409,'同步 PR 缺少可核验的精确 head SHA');
+    ensure(['open','closed','merged'].includes(pull.state),409,'同步 PR 状态无效');
+    return this.world.transaction(()=>{
+      const previous=this.db.prepare('SELECT * FROM civic_github_pr_submissions WHERE repository=? AND pull_number=?').get(construction.repository,pullNumber);
+      if(previous){ensure(previous.person===p.id&&previous.issue===issue&&previous.github_id===identity.github_id&&previous.head_sha===pull.headSha,409,'此 PR 已以不同居民、目标 Issue 或代码版本登记');return {repository:previous.repository,issue:previous.issue,pullNumber:previous.pull_number,githubLogin:previous.github_login,githubId:previous.github_id,headSha:previous.head_sha,pullState:previous.pull_state,issueLinkStatus:previous.issue_link_status,checksStatus:'not_loaded',reviewStatus:'not_loaded',deploymentStatus:'not_verified',rewardStatus:'not_verified',reportedAt:previous.reported_at};}
+      const reportedAt=now();this.db.prepare(`INSERT INTO civic_github_pr_submissions VALUES(?,?,?,?,?,?,?,?,'resident_declared_unverified',?)`).run(construction.repository,pullNumber,p.id,issue,identity.login,identity.github_id,pull.headSha,pull.state,reportedAt);
+      this.world.log(p.id,'civic.github_pr.reported');
+      return {repository:construction.repository,issue,pullNumber,githubLogin:identity.login,githubId:identity.github_id,headSha:pull.headSha,pullState:pull.state,issueLinkStatus:'resident_declared_unverified',checksStatus:'not_loaded',reviewStatus:'not_loaded',deploymentStatus:'not_verified',rewardStatus:'not_verified',reportedAt};
+    });
+  }
   taskWork(taskId){
     this.taskById(taskId);
     return this.db.prepare(`SELECT e.state,e.detail,e.pull_number,e.pull_url,e.created updated,p.id residentId,p.name resident FROM civic_task_work_events e JOIN people p ON p.id=e.person JOIN (SELECT max(rowid) seq FROM civic_task_work_events WHERE task=? GROUP BY person) latest ON latest.seq=e.rowid WHERE p.status='approved' ORDER BY e.rowid DESC`).all(taskId);
