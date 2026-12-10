@@ -9,9 +9,9 @@ const pull={number:2,title:'Town change',state:'open',head:{sha:'a'.repeat(40)},
 function fixture(t) {
   t.mock.timers.enable({apis:['Date'],now:Date.now()});
   const db=new DatabaseSync(':memory:');let calls=0,response=null;
-  const fetchImpl=async url=>{
+  const fetchImpl=async(url,options)=>{
     calls++;
-    if(response)return response();
+    if(response)return response(url,options);
     if(new URL(url).pathname.endsWith('/town'))return Response.json({full_name:repository,private:false});
     return Response.json(new URL(url).pathname.endsWith('/issues')?[issue]:[pull]);
   };
@@ -125,4 +125,63 @@ test('an abandoned lease can expire and a closed in-flight instance leaves no la
   let release;f.response=()=>new Promise(resolve=>{release=()=>resolve(Response.json({full_name:repository,private:false}));});
   const running=f.sync.sync();f.sync.close();release();
   assert.equal(await running,undefined);assert.equal(f.calls,4);
+});
+
+for(const outcome of ['success','403','429','timeout'])test(`expired lease cannot commit ${outcome} without a replacement owner`,async t=>{
+  const f=fixture(t);await f.sync.sync();const old=f.row();let release;
+  let started;const waiting=new Promise(resolve=>{started=resolve;});
+  f.response=url=>{
+    if(new URL(url).pathname.endsWith('/town'))return Response.json({full_name:repository,private:false});
+    if(new URL(url).pathname.endsWith('/issues'))return Response.json([issue]);
+    return new Promise((resolve,reject)=>{
+      release=()=>outcome==='timeout'?reject(new DOMException('request timed out','TimeoutError'))
+        :resolve(outcome==='success'?Response.json([{...pull,title:'Must not publish'}])
+          :new Response('',{status:Number(outcome),headers:{'Retry-After':'3600'}}));
+      started();
+    });
+  };
+  const running=f.sync.sync();await waiting;
+  t.mock.timers.tick(f.sync.lockMs);release();await running;
+  const after=f.row();
+  for(const field of ['payload','checked_at','synced_at','error','retry_at','retry_count'])assert.equal(after[field],old[field],field);
+  const second=new GitHubConstruction({db:f.db},{repository,fetchImpl:f.fetchImpl});t.after(()=>second.close());
+  f.response=null;const recovered=await second.sync();
+  assert.equal(recovered.sourceStatus,'synced');assert.equal(recovered.error,null);
+  assert.equal(f.row().lock_owner,null);assert.equal(f.row().retry_at,null);
+  assert.ok(Date.parse(f.row().synced_at)>Date.parse(old.synced_at));
+});
+
+for(const closeOld of [false,true])test(`late limited response cannot write or release a successor lease (closed=${closeOld})`,async t=>{
+  const f=fixture(t);await f.sync.sync();const old=f.row();let releaseOld,oldSignal;
+  let startedOld;const waitingOld=new Promise(resolve=>{startedOld=resolve;});
+  f.response=(url,options)=>{
+    if(!new URL(url).pathname.endsWith('/pulls'))return Response.json(new URL(url).pathname.endsWith('/town')?{full_name:repository,private:false}:[issue]);
+    oldSignal=options.signal;
+    return new Promise(resolve=>{releaseOld=()=>resolve(new Response('',{status:429,headers:{'Retry-After':'3600'}}));startedOld();});
+  };
+  const runningOld=f.sync.sync();await waitingOld;t.mock.timers.tick(f.sync.lockMs);
+  let releaseNew,startedNew;const waitingNew=new Promise(resolve=>{startedNew=resolve;});
+  const second=new GitHubConstruction({db:f.db},{repository,fetchImpl:async url=>{
+    if(new URL(url).pathname.endsWith('/town'))return Response.json({full_name:repository,private:false});
+    if(new URL(url).pathname.endsWith('/issues'))return Response.json([issue]);
+    return new Promise(resolve=>{releaseNew=()=>resolve(Response.json([{...pull,title:'Successor snapshot'}]));startedNew();});
+  }});t.after(()=>second.close());
+  const runningNew=second.sync();await waitingNew;const lease=f.row();
+  if(closeOld){f.sync.close();assert.equal(oldSignal.aborted,true);}
+  releaseOld();await runningOld;
+  assert.equal(f.row().lock_owner,lease.lock_owner);assert.equal(f.row().lock_until,lease.lock_until);
+  for(const field of ['payload','checked_at','synced_at','error','retry_at','retry_count'])assert.equal(f.row()[field],old[field],field);
+  releaseNew();const recovered=await runningNew;
+  assert.equal(recovered.sourceStatus,'synced');assert.equal(recovered.pullRequests[0].title,'Successor snapshot');
+  assert.equal(f.row().retry_at,null);assert.equal(f.row().lock_owner,null);
+});
+
+test('close aborts an active fetch without accessing a database already closed by the world',async t=>{
+  const db=new DatabaseSync(':memory:');let signal;
+  const sync=new GitHubConstruction({db},{repository,fetchImpl:async(url,options)=>{
+    signal=options.signal;
+    return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  }});
+  const running=sync.sync();sync.close();db.close();
+  assert.equal(signal.aborted,true);assert.equal(await running,undefined);assert.equal(sync.inFlight,null);
 });

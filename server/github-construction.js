@@ -130,16 +130,16 @@ export class GitHubConstruction {
         const payload={issues:dedupe(issues.filter(row=>!row.pull_request).map(row=>this.issue(row))),pullRequests:dedupe(pulls.map(row=>this.pullRequest(row)))};
         if(this.closed)return;
         this.db.prepare(`UPDATE github_construction_snapshots SET payload=?,checked_at=?,synced_at=?,error=NULL,
-          retry_at=NULL,retry_count=0,lock_owner=NULL,lock_until=NULL WHERE repository=? AND lock_owner=?`).run(JSON.stringify(payload),checkedAt,new Date().toISOString(),this.repository,owner);
+          retry_at=NULL,retry_count=0,lock_owner=NULL,lock_until=NULL WHERE repository=? AND lock_owner=? AND lock_until>?`).run(JSON.stringify(payload),checkedAt,new Date().toISOString(),this.repository,owner,new Date().toISOString());
       }catch(error){
         if(this.closed)return;
         const code=/^github_[a-z0-9_]+$/.test(error.message)?error.message:'github_sync_failed';
-        const row=this.db.prepare('SELECT retry_count FROM github_construction_snapshots WHERE repository=? AND lock_owner=?').get(this.repository,owner);
+        const row=this.db.prepare('SELECT retry_count FROM github_construction_snapshots WHERE repository=? AND lock_owner=? AND lock_until>?').get(this.repository,owner,new Date().toISOString());
         if(!row)return this.snapshot();
         const retryCount=error.rateLimited?Math.min(row.retry_count+1,10):0;
         const delay=error.rateLimited?(error.retryDelayMs??Math.min(retryCapMs,60_000*2**(retryCount-1))):null;
         this.db.prepare(`UPDATE github_construction_snapshots SET checked_at=?,error=?,retry_at=?,retry_count=?,
-          lock_owner=NULL,lock_until=NULL WHERE repository=? AND lock_owner=?`).run(checkedAt,code,delay===null?null:new Date(Date.now()+delay).toISOString(),retryCount,this.repository,owner);
+          lock_owner=NULL,lock_until=NULL WHERE repository=? AND lock_owner=? AND lock_until>?`).run(checkedAt,code,delay===null?null:new Date(Date.now()+delay).toISOString(),retryCount,this.repository,owner,new Date().toISOString());
       }
       return this.snapshot();
     })().finally(()=>{
