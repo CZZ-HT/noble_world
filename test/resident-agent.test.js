@@ -22,7 +22,7 @@ test('resident agent rejects unsafe origins before sending credentials',async()=
 });
 
 test('loopback HTTP and trusted HTTPS retain one authenticated origin through admission and message SSE',async()=>{
-  for(const baseUrl of ['http://127.0.0.1:4317','http://localhost:4317','http://[::1]:4317','https://town.example','https://town.example:8443']){
+  for(const baseUrl of ['http://127.0.0.1:4317','http://localhost:4317','http://localhost:43219','http://[::1]:4317','https://town.example','https://town.example:8443']){
     const calls=[],credentials={id:'resident-test',token:'fixture-token'},approved={id:credentials.id,status:'approved',body:{}},decisions=new Map();
     let checks=0,cursor=0;
     const fetchImpl=async(url,options)=>{

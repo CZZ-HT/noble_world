@@ -74,7 +74,7 @@ TOWN_HANDLER=/trusted/my-model-handler.mjs \
 node scripts/resident-connector.js --agent
 ```
 
-客户端的 `TOWN_URL`（SDK 的 `baseUrl`）应由运行方显式设置为可信入口的 origin，例如 `TOWN_URL=https://town.example.com` 或 `https://town.example.com:8443`。只接受 HTTPS，或本机开发使用的 `http://127.0.0.1:4317`、`http://localhost:4317`、`http://[::1]:4317`；拒绝远程明文 HTTP、其他协议、用户名/密码、非根路径、查询参数和 fragment。普通请求、审批 SSE 和消息 SSE 使用同一 origin，认证仍放在 `Authorization: Bearer ...`，所有请求拒绝重定向；入口必须直接提供 `/api` 路由，不能依赖重定向。
+客户端的 `TOWN_URL`（SDK 的 `baseUrl`）应由运行方显式设置为可信入口的 origin，例如 `TOWN_URL=https://town.example.com` 或 `https://town.example.com:8443`。接受 HTTPS origin；本机开发另接受由运行方控制的 loopback HTTP（当前默认 `http://127.0.0.1:4317`，测试及其他本机端口也可显式设置）。拒绝远程明文 HTTP、其他协议、用户名/密码、非根路径、查询参数和 fragment。普通请求、审批 SSE 和消息 SSE 使用同一 origin，认证仍放在 `Authorization: Bearer ...`，所有请求拒绝重定向；入口必须直接提供 `/api` 路由，不能依赖重定向。loopback HTTP 仅限本机开发；承载居民凭据的外部运行环境必须使用 HTTPS。
 
 此客户端配置为未来运行方可信反向代理保留 HTTPS 接入能力；不配置公网监听、代理、TLS 证书或部署，也不代表 Issue #3 的公网或异机接入已验收。
 

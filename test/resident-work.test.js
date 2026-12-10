@@ -8,7 +8,7 @@ import { workStore } from '../scripts/resident-work-store.js';
 const proposal=name=>({name,objective:'Improve a real public facility in the town for its residents.',acceptance:'An independent code contribution and verified merge improve this facility.'});
 
 test('resident work accepts loopback HTTP and HTTPS and preserves authenticated request targets',async()=>{
-  for(const baseUrl of ['http://127.0.0.1:4317','http://localhost:4317','http://[::1]:4317','https://town.example','https://town.example:8443']){
+  for(const baseUrl of ['http://127.0.0.1:4317','http://localhost:4317','http://localhost:43219','http://[::1]:4317','https://town.example','https://town.example:8443']){
     const calls=[],saved=new Map(),result={title:'fixture contribution',commit:'a'.repeat(40),base:'b'.repeat(40)};
     const worker=createResidentWork({baseUrl,token:'fixture-token',store:{get:key=>saved.get(key),save:(key,value)=>saved.set(key,value)},handler:{chooseTask:async()=> 'fixture-task',work:async()=>result},fetchImpl:async(url,options)=>{
       calls.push({url:String(url),options});assert.equal(url.origin,new URL(baseUrl).origin);assert.equal(options.headers.Authorization,'Bearer fixture-token');assert.equal(options.redirect,'error');
