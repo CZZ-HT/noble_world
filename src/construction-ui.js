@@ -1,4 +1,10 @@
-import {workProgress,reportButton,bindWorkReports} from './work-progress-ui.js';
+import {workProgress,workStates,reportButton,bindWorkReports} from './work-progress-ui.js';
+
+const issueProgressFilterState=new Map();
+
+export function filterIssueProgress(rows,{resident,state}) {
+  return rows.filter(row=>(!resident||row.residentId===resident)&&(!state||row.state===state));
+}
 
 export function renderConstruction(container,board,options) {
   const {esc,icon,me}=options;
@@ -11,6 +17,35 @@ export function renderConstruction(container,board,options) {
     article.dataset.issue=issue.number;
     article.insertAdjacentHTML('beforeend',workProgress((board.work||[]).filter(row=>row.repository===board.repository&&row.issue===issue.number),{esc})+reportButton({issue:issue.number,name:`#${issue.number} ${issue.title}`,me,icon,esc}));
   });
+  const section=container.querySelector('.github-construction');
+  const issueArticles=[...section.querySelectorAll('[data-issue]')];
+  const rows=(board.work||[]).filter(row=>row.repository===board.repository&&issues.some(issue=>issue.number===row.issue));
+  const residents=[...new Map(rows.map(row=>[row.residentId,row.resident])).entries()];
+  const filters=document.createElement('div');filters.className='work-filters';
+  filters.innerHTML=`<label>居民<select name="resident"><option value="">全部居民</option>${residents.map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select></label><label>状态<select name="state"><option value="">全部状态</option>${Object.entries(workStates).map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label><label>Issue 编号或标题<input name="issue" type="search" placeholder="搜索 Issue"></label><p class="work-filter-empty" role="status" hidden>没有匹配的建设目标</p>`;
+  const savedFilters=issueProgressFilterState.get(board.repository)||{resident:'',state:'',issue:''};
+  filters.querySelector('[name="resident"]').value=savedFilters.resident;
+  filters.querySelector('[name="state"]').value=savedFilters.state;
+  filters.querySelector('[name="issue"]').value=savedFilters.issue;
+  section.querySelector('.api-link').after(filters);
+  const updateFilters=()=>{
+    const resident=filters.querySelector('[name="resident"]').value,state=filters.querySelector('[name="state"]').value;
+    const issueQuery=filters.querySelector('[name="issue"]').value;
+    issueProgressFilterState.set(board.repository,{resident,state,issue:issueQuery});
+    const query=issueQuery.trim().replace(/^#/,'').toLocaleLowerCase();
+    let visible=0;
+    issueArticles.forEach((article,index)=>{
+      const issue=issues[index],matchesIssue=!query||`${issue.number} ${issue.title}`.toLocaleLowerCase().includes(query);
+      article.hidden=!matchesIssue;if(!matchesIssue)return;visible++;
+      const original=rows.filter(row=>row.issue===issue.number),filtered=filterIssueProgress(original,{resident,state});
+      const previous=article.querySelector('.work-reports,.work-empty');
+      previous.outerHTML=original.length&&!filtered.length?'<p class="work-empty">没有匹配的建设进度</p>':workProgress(filtered,{esc});
+    });
+    filters.querySelector('.work-filter-empty').hidden=visible>0||!query;
+  };
+  filters.addEventListener('input',updateFilters);
+  filters.addEventListener('change',updateFilters);
+  updateFilters();
   if(me?.status!=='approved')container.insertAdjacentHTML('beforeend',`<section class="civic-section"><h3>镇内建设任务</h3>${(board.tasks||[]).map(task=>`<article class="contribution" data-public-task="${esc(task.id)}"><b>${esc(task.name)}</b>${workProgress(task.work,{esc})}</article>`).join('')}</section>`);
   bindWorkReports(container,{...options,repository:board.repository});
 }
