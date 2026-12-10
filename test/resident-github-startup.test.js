@@ -131,7 +131,7 @@ globalThis.fetch=(input,options)=>{
     }
     assert.deepEqual(states.map(value=>value.state),['github_identity_verified','no_issues']);
     assert.equal(states[0].login,'startup-account');
-    assert.deepEqual(requests.map(row=>row.path),['/github/user','/github/repos/startup-account/town','/github/repos/example/town','/api/github-identity','/github/repos/example/town/issues?state=open&per_page=100&page=1','/api/perception']);
+    assert.deepEqual(requests.map(row=>row.path),['/github/user','/github/repos/startup-account/town','/github/repos/example/town','/api/github-identity','/api/perception','/github/repos/example/town/issues?state=open&per_page=100&page=1']);
     assert.ok(requests.every(row=>row.method==='GET'));
     assert.ok(requests.filter(row=>row.path.startsWith('/github/')).every(row=>row.authorization===`Bearer ${githubToken}`));
     assert.ok(requests.filter(row=>row.path.startsWith('/api/')).every(row=>row.authorization===`Bearer ${credentials.token}`));
